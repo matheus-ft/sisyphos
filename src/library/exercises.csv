@@ -106,6 +106,7 @@ triceps_pushdown,Triceps Pushdown,bench,acc,,,pins,triceps,
 overhead_triceps_ext,Overhead Triceps Extension,bench,acc,,,,triceps,
 skullcrusher,Skullcrusher,bench,acc,,,,triceps,
 barbell_curl,Barbell Curl,,acc,,,,biceps,
+db_curl,Dumbbell Curl,,acc,,,,biceps,
 hammer_curl,Hammer Curl,,acc,,,,biceps,forearms
 cable_fly,Cable Fly,bench,acc,,,pins,pecs,front_delts
 
@@ -114,4 +115,3 @@ plank,Plank,,acc,,none,,abs,front_delts
 ab_wheel,Ab Wheel,,acc,,bw_plus,,abs,lats
 hanging_leg_raise,Hanging Leg Raise,,acc,,bw_plus,,abs/hip_flexors,forearms/lats
 suitcase_carry,Suitcase Carry,,acc,true,,,abs/lower_back,forearms/upper_back
-dumbbell_curl,Dumbbell Curl,,acc,,,,biceps,
