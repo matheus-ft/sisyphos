@@ -38,6 +38,7 @@ larsen_press,Larsen Press,bench,high_spec,,,,pecs,triceps/front_delts
 pin_press,Pin Press,bench,high_spec,,,,pecs,triceps/front_delts
 db_bench,Dumbbell Bench Press,bench,low_spec,,,,pecs,front_delts/triceps
 incline_bench,Incline Bench Press,bench,low_spec,,,,pecs/front_delts,triceps
+incline_db_press,Incline Dumbbell Press,bench,acc,,,,pecs/front_delts,triceps
 dips,Dips,bench,acc,,bw_plus,,pecs/triceps,front_delts
 overhead_press,Overhead Press,bench,acc,,,,front_delts/triceps,upper_back/lower_back
 
@@ -114,4 +115,3 @@ plank,Plank,,acc,,none,,abs,front_delts
 ab_wheel,Ab Wheel,,acc,,bw_plus,,abs,lats
 hanging_leg_raise,Hanging Leg Raise,,acc,,bw_plus,,abs/hip_flexors,forearms/lats
 suitcase_carry,Suitcase Carry,,acc,true,,,abs/lower_back,forearms/upper_back
-incline_dumbbell_press,Incline Dumbbell Press,bench,acc,,,,pecs/front_delts,triceps
