@@ -36,6 +36,7 @@ cg_bench,Close-Grip Bench Press,bench,high_spec,,,,triceps/pecs,front_delts
 spoto_press,Spoto Press,bench,high_spec,,,,pecs,triceps/front_delts
 larsen_press,Larsen Press,bench,high_spec,,,,pecs,triceps/front_delts
 pin_press,Pin Press,bench,high_spec,,,,pecs,triceps/front_delts
+3ct_bench_press,3ct Bench Press,bench,high_spec,,,,pecs/front_delts,triceps
 db_bench,Dumbbell Bench Press,bench,low_spec,,,,pecs,front_delts/triceps
 incline_bench,Incline Bench Press,bench,low_spec,,,,pecs/front_delts,triceps
 incline_db_press,Incline Dumbbell Press,bench,acc,,,,pecs/front_delts,triceps
