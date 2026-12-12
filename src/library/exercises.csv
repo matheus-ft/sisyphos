@@ -107,6 +107,7 @@ triceps_pushdown,Triceps Pushdown,bench,acc,,,pins,triceps,
 overhead_triceps_ext,Overhead Triceps Extension,bench,acc,,,,triceps,
 skullcrusher,Skullcrusher,bench,acc,,,,triceps,
 barbell_curl,Barbell Curl,,acc,,,,biceps,
+db_curl,Dumbbell Curl,,acc,,,,biceps,
 hammer_curl,Hammer Curl,,acc,,,,biceps,forearms
 cable_fly,Cable Fly,bench,acc,,,pins,pecs,front_delts
 
