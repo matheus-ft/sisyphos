@@ -47,6 +47,18 @@ async function middle(of: Locator): Promise<Point> {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
+/** Once the page is at rest: after a flick it glides on, even through a scroll set by script. */
+async function still(page: Page): Promise<void> {
+  const at = () => page.evaluate(() => window.scrollY);
+  let was = await at();
+  await expect(async () => {
+    await page.waitForTimeout(150);
+    const before = was;
+    was = await at();
+    expect(was).toBe(before);
+  }).toPass();
+}
+
 const menu = (page: Page) => page.getByRole('menu');
 const layer = (page: Page) => page.locator('.page [data-reorder]');
 const moved = (page: Page, what: string) =>
@@ -201,14 +213,16 @@ test('a flick scrolls, a swipe slides the row, a tap picks it', async ({ page })
   await touch.up();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
   await expect(menu(page)).toHaveCount(0);
+  await still(page);
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.waitForTimeout(300);
 
   await touch.down(await middle(setRow(page, 2)));
   await touch.move({ x: touch.at.x - 110, y: touch.at.y });
   await touch.up();
-  const skip = page.getByRole('button', { name: 'Skip', exact: true });
-  await expect(skip.first()).toBeVisible();
+  // The second row and no other: a tap on a row that is open only closes it.
+  const open = page.locator('.swipe.open');
+  await expect(open.getByRole('button', { name: 'Skip', exact: true })).toBeVisible();
+  await expect(open.getByRole('button', { name: /^Set 2/ })).toBeVisible();
 
   await page.touchscreen.tap(from.x, (await middle(setRow(page, 3))).y);
   await expect(page.getByRole('region', { name: 'Set 3 of 3' })).toBeVisible();
