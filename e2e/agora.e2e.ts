@@ -163,7 +163,7 @@ test('a new max starts from the one in force, today, and the estimate only fills
   await page.getByRole('link', { name: /^Reference maxes/ }).click();
   await expect(page).toHaveURL(/#\/more\/maxes$/);
 
-  // The seeded squat max is 150, set on the first of August.
+  // The seeded squat max is 150, set months ago.
   const squat = page.getByRole('button', { name: /^Squat, .*Set a new max$/ });
   await expect(squat).toContainText('150');
   // The recent estimate stands beside it, and is offered in the sheet.

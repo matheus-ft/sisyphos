@@ -9,9 +9,9 @@
 //   loads climbing (squat 120 to 142.5, bench 80 to 95, deadlift 140 to 172.5).
 // - Last week's Friday has two sets still pending (History's marker).
 // - A template "Squat and bench" labelled Rebuild, block 2, week 6, day 1, Monday.
-// - Weigh-ins, reference maxes (squat 150, bench 100, deadlift 180, in August)
-//   and one hand-entered record (low-bar squat, 1 rep, 155 kg, in March).
-import type { Locator, Page } from '@playwright/test';
+// - Weigh-ins, reference maxes (squat 150, bench 100, deadlift 180, five months ago)
+//   and one hand-entered record (low-bar squat, 1 rep, 155 kg, ten months ago).
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /** What the seeding writes: only the shapes it fills, not the app's full model. */
 interface SeedSet {
@@ -419,28 +419,30 @@ export async function seed(page: Page): Promise<string> {
     };
     await log.putTemplate(template);
 
-    for (const [date, weight] of [
-      [-63, 85.1],
-      [-49, 84.7],
-      [-35, 84.6],
-      [-21, 84.0],
-      [-7, 83.6],
-      [-2, 83.4],
-    ]) {
+    const daysAgo = (days: number): string => {
       const d = new Date(today);
-      d.setDate(today.getDate() + date);
-      await log.putRow('bodyweight', { date: iso(d), weight_kg: weight, source: 'manual' });
+      d.setDate(today.getDate() - days);
+      return iso(d);
+    };
+    for (const [days, weight] of [
+      [63, 85.1],
+      [49, 84.7],
+      [35, 84.6],
+      [21, 84.0],
+      [7, 83.6],
+      [2, 83.4],
+    ]) {
+      await log.putRow('bodyweight', { date: daysAgo(days), weight_kg: weight, source: 'manual' });
     }
-    const aug = `${today.getFullYear()}-08-01`;
     for (const [lift, kg] of [
       ['squat', 150],
       ['bench', 100],
       ['deadlift', 180],
     ]) {
-      await log.putRow('oneRm', { date: aug, lift, weight_kg: kg, note: null });
+      await log.putRow('oneRm', { date: daysAgo(150), lift, weight_kg: kg, note: null });
     }
     await log.putRow('manualRecords', {
-      date: `${today.getFullYear()}-03-14`,
+      date: daysAgo(300),
       exercise_id: 'low_bar_squat',
       reps: 1,
       weight_kg: 155,
@@ -568,8 +570,7 @@ export function dayFromToday(days: number): string {
 
 /**
  * Picks a day in a calendar sheet (Train's "Plan one ahead" and "Log a past
- * session"), turning a month first when the day is not on the one shown,
- * which lists only whole weeks.
+ * session"), turning to its month first when that is not the one shown.
  */
 export async function pickCalendarDay(
   sheet: Locator,
@@ -577,6 +578,11 @@ export async function pickCalendarDay(
   turn: 'Next month' | 'Previous month',
 ): Promise<void> {
   const cell = sheet.locator(`[data-date="${date}"]`);
-  if ((await cell.count()) === 0) await sheet.getByRole('button', { name: turn }).click();
+  const month = sheet.getByRole('heading', { level: 3 });
+  while ((await cell.count()) === 0) {
+    const shown = (await month.textContent())!;
+    await sheet.getByRole('button', { name: turn }).click();
+    await expect(month).not.toHaveText(shown);
+  }
   await cell.click();
 }
