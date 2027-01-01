@@ -224,6 +224,8 @@ test('a flick scrolls, a swipe slides the row, a tap picks it', async ({ page })
   await expect(open.getByRole('button', { name: 'Skip', exact: true })).toBeVisible();
   await expect(open.getByRole('button', { name: /^Set 2/ })).toBeVisible();
 
+  // As long as a finger takes to come back: on Linux, Chromium makes no click of a tap right after a swipe.
+  await page.waitForTimeout(1000);
   await page.touchscreen.tap(from.x, (await middle(setRow(page, 3))).y);
   await expect(page.getByRole('region', { name: 'Set 3 of 3' })).toBeVisible();
   expect(await setIds(page, id)).toEqual(before);
