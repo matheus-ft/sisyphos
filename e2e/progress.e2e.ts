@@ -1,28 +1,34 @@
-// Athloi: the statue, the hill, the labours. The seed (e2e/seed.ts) has ten
+// Athloi: the athlete, the hill, the labours. The seed (e2e/seed.ts) has ten
 // weeks of sessions and none yet this week, which the Body test leans on.
 import { expect, test, type Page } from '@playwright/test';
-import { openSeeded } from './seed.ts';
+import { openSeeded, savedSettings } from './seed.ts';
 
 test.beforeEach(async ({ page }) => {
   await openSeeded(page);
-  await page.getByRole('link', { name: /Athloi/ }).click();
+  await page.getByRole('link', { name: 'Progress' }).click();
 });
 
-/** The fill the browser paints on each muscle of the statue, front and back. */
+/** The fill the browser paints on each muscle of the athlete, front and back. */
 const shades = (page: Page): Promise<string[]> =>
   page
     .getByRole('figure')
     .getByRole('button')
-    .evaluateAll((muscles) =>
-      muscles.map((muscle) => getComputedStyle(muscle.querySelector('path')!).fill),
-    );
+    .evaluateAll((muscles) => muscles.map((muscle) => getComputedStyle(muscle).fill));
 
-/** Picks the squat tab, rather than lean on which lift opens first. */
-async function pickSquat(page: Page): Promise<void> {
-  await page.getByRole('tab', { name: 'Low-Bar Squat' }).click();
+/** Every muscle's sets a week, as listed. */
+const listed = async (page: Page): Promise<number[]> =>
+  (await page.locator('ul.group .sets').allTextContents()).map(Number);
+
+/** One choice of a segmented control, every one of which is in view: "Period", "3M". */
+const choice = (page: Page, control: string, name: string) =>
+  page.getByRole('group', { name: control }).getByRole('button', { name, exact: true });
+
+async function show(page: Page, view: 'Strength' | 'Labours', lift: string): Promise<void> {
+  await page.getByRole('button', { name: view }).click();
+  await page.getByRole('tab', { name: lift }).click();
 }
 
-test('body shades the statue by working sets and opens a muscle', async ({ page }) => {
+test('body shades the athlete by working sets and opens a muscle', async ({ page }) => {
   await expect(page).toHaveURL(/#\/progress$/);
   await expect(page.getByRole('figure', { name: 'Front' })).toBeVisible();
   await expect(page.getByRole('figure', { name: 'Back' })).toBeVisible();
@@ -31,56 +37,42 @@ test('body shades the statue by working sets and opens a muscle', async ({ page 
   // work gives the muscles different shades.
   await expect.poll(async () => new Set(await shades(page)).size).toBeGreaterThan(1);
 
-  // This week alone is bare: every muscle is the untrained shade, and the table counts none.
-  await page.getByRole('button', { name: 'This week' }).click();
-  const table = page.getByRole('table');
-  await expect
-    .poll(async () => new Set(await table.getByRole('cell').allTextContents()))
-    .toEqual(new Set(['0']));
+  // This week alone is bare: every muscle is the untrained shade, and the list counts none.
+  await choice(page, 'Period', 'This week').click();
+  await expect.poll(async () => new Set(await listed(page))).toEqual(new Set([0]));
   // The fills ease between shades, so wait for them to settle.
   await expect.poll(async () => new Set(await shades(page)).size).toBe(1);
-  await page.getByRole('button', { name: 'Last 4 weeks' }).click();
+  await choice(page, 'Period', 'Last 4 weeks').click();
 
-  // The table lists the most worked first; one muscle opens the sets behind it.
-  await table.getByRole('row').nth(1).getByRole('button').click();
-  const sheet = page.getByRole('dialog', { name: /sets in the last 4 weeks$/ });
-  await expect(sheet).toBeVisible();
+  // A muscle on the athlete is named with its sets; that opens the sets behind it.
+  await page.getByRole('figure', { name: 'Front' }).getByRole('button', { name: 'Pecs' }).focus();
+  await page.keyboard.press('Enter');
+  await page
+    .getByRole('button', { name: /^Pecs [\d.]+ sets a week$/ })
+    .first()
+    .click();
+  const sheet = page.getByRole('dialog', { name: 'Pecs' });
   await sheet.getByRole('list').getByRole('button').first().click();
   await expect(page).toHaveURL(/#\/session\//);
 });
 
 test('body counts muscles by the chosen preset, which the phone keeps', async ({ page }) => {
-  const counting = page.getByRole('group', { name: 'Counting' });
-  await expect(counting.getByRole('button', { name: 'Fractional' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
-  await expect(page.getByText(/auxiliary muscles count half/)).toBeVisible();
-
-  // The table is always shown: it has no shade column, and its first row is the most worked muscle.
-  const table = page.getByRole('table');
-  await expect(table.getByRole('columnheader')).toHaveText(['Muscle', 'Sets']);
-  const total = async (): Promise<number> =>
-    (await table.getByRole('cell').allTextContents()).reduce((n, text) => n + Number(text), 0);
+  const total = async () => (await listed(page)).reduce((a, b) => a + b, 0);
+  await expect(page.getByText(/counts as half a set/)).toBeVisible();
   const fractional = await total();
+  expect(fractional).toBeGreaterThan(0);
 
-  await counting.getByRole('button', { name: 'Direct' }).click();
-  await expect(counting.getByRole('button', { name: 'Direct' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
-  await expect(page.getByText(/only the muscles a lift is for count/)).toBeVisible();
+  await choice(page, 'Counting', 'Direct').click();
+  await expect(page.getByText(/do not count/)).toBeVisible();
   await expect.poll(total).toBeLessThan(fractional);
 
-  await counting.getByRole('button', { name: '1:1' }).click();
-  await expect(page.getByText(/auxiliary muscles count in full/)).toBeVisible();
+  await choice(page, 'Counting', '1:1').click();
   await expect.poll(total).toBeGreaterThan(fractional);
 
   // A preference of this phone: it is still chosen after the app is opened again.
+  await expect.poll(async () => (await savedSettings(page)).muscleCounting).toBe('1:1');
   await page.reload();
-  await expect(
-    page.getByRole('group', { name: 'Counting' }).getByRole('button', { name: '1:1' }),
-  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(choice(page, 'Counting', '1:1')).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('strength has a tab for each of the four lifts, and an empty one says so', async ({
@@ -89,154 +81,123 @@ test('strength has a tab for each of the four lifts, and an empty one says so', 
   await page.getByRole('button', { name: 'Strength' }).click();
 
   const lifts = page.getByRole('tablist', { name: 'Lift' });
-  await expect(lifts.getByRole('tab')).toHaveText(['Squat', 'Bench', 'Sumo', 'Conv.']);
+  await expect(lifts.getByRole('tab')).toHaveText(['Squat', 'Bench', 'Sumo', 'Conventional']);
   for (const tab of await lifts.getByRole('tab').all()) {
     expect((await tab.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   }
 
   // Squat, bench and deadlift are seeded; the sumo deadlift is not.
   await lifts.getByRole('tab', { name: 'Sumo Deadlift' }).click();
-  await expect(lifts.getByRole('tab', { name: 'Sumo Deadlift' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
-  await expect(page.getByText('Not enough sessions yet')).toBeVisible();
+  await expect(page.getByText('No hill to climb yet')).toBeVisible();
   await expect(page.getByRole('slider')).toBeHidden();
 
   // Arrow keys move along the tabs and choose, wrapping at the ends.
   await page.keyboard.press('ArrowRight');
-  await expect(lifts.getByRole('tab', { name: 'Conventional Deadlift' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
-  await expect(page.getByRole('slider', { name: /^Conventional Deadlift, e1RM/ })).toBeVisible();
+  await expect(page.getByRole('slider', { name: /^Conventional Deadlift, \d+ kg/ })).toBeVisible();
   await page.keyboard.press('ArrowRight');
   await expect(lifts.getByRole('tab', { name: 'Low-Bar Squat' })).toHaveAttribute(
     'aria-selected',
     'true',
   );
-  // Only the four are offered: no sheet of every exercise.
-  await expect(page.getByRole('dialog')).toBeHidden();
 });
 
-test('strength draws the hill, with every set over it, and picks a day at a time', async ({
-  page,
-}) => {
-  await page.getByRole('button', { name: 'Strength' }).click();
+test('strength draws the hill and reads out a day at a time', async ({ page }) => {
+  await show(page, 'Strength', 'Low-Bar Squat');
   await expect(page).toHaveURL(/#\/progress\/strength$/);
 
-  await pickSquat(page);
-  const chart = page.getByRole('slider', { name: /^Low-Bar Squat, e1RM/ });
-  await expect(chart).toBeVisible();
-  // Each set is a point, so there are more of them than days.
+  const chart = page.getByRole('slider', { name: /^Low-Bar Squat, \d+ kg estimated max/ });
   const days = Number(await chart.getAttribute('aria-valuemax'));
-  const summary = (await chart.getAttribute('aria-label'))!;
-  const sets = Number(/(\d+) sets/.exec(summary)![1]);
-  expect(summary).toContain(`${days} days`);
+  const sets = Number(/(\d+) sets/.exec((await chart.getAttribute('aria-label'))!)![1]);
   expect(days).toBeGreaterThan(5);
   expect(sets).toBeGreaterThan(days);
-  await expect(page.getByText('best e1RM', { exact: true })).toBeVisible();
-  await expect(page.getByText('sets (e1RM)', { exact: true })).toBeVisible();
-  await expect(page.getByText('single', { exact: true })).toBeVisible();
-  // Every set is a faint dot, however many there are, and with no day picked none is dimmed.
-  const dots = chart.locator('circle.scatter');
-  await expect(dots).toHaveCount(sets);
-  await expect(chart.locator('circle.scatter.day, circle.scatter.away')).toHaveCount(0);
-  await expect(chart.locator('circle.ring')).toHaveCount(0);
+  // Every set is a dot, and all of them one path.
+  expect((await chart.locator('path.dots').getAttribute('d'))!.match(/M/g)).toHaveLength(sets);
+  await expect(chart.locator('.picked')).toHaveCount(0);
 
-  // A touch on the hill picks the nearest day, whatever the height it lands at: the
-  // readout leads with the day's best and the set it came from, and ends on the date.
-  await expect(chart).toHaveAttribute('aria-valuenow', String(days));
+  // A tap picks the nearest day, whatever the height it lands at; the same tap lets it go.
   await chart.tap({ position: { x: 20, y: 60 } });
   await expect(chart).not.toHaveAttribute('aria-valuenow', String(days));
-  const tip = chart.locator('.tip');
-  await expect(tip).toContainText(/^e1RM \d+\s*from\s+[\d.]+\s+×\s+\d+/);
-  await expect(chart.locator('circle.ring')).toHaveCount(1);
-  // The day's own sets are dimmed and every other day's are dimmer still.
-  const own = await chart.locator('circle.scatter.day').count();
-  expect(own).toBeGreaterThan(0);
-  await expect(chart.locator('circle.scatter.away')).toHaveCount(sets - own);
+  await expect(page.getByRole('button', { name: /× 5 @ .*Open session$/ })).toBeVisible();
+  await chart.tap({ position: { x: 20, y: 60 } });
+  await expect(chart.locator('.picked')).toHaveCount(0);
+
+  // A mouse reads the day it is over, keeps it on the way to the line that opens it, and
+  // lets it go on leaving the panel.
+  const box = (await chart.boundingBox())!;
+  await page.mouse.move(box.x + 20, box.y + 60);
+  await expect(chart.locator('.picked')).toHaveCount(1);
+  await page.mouse.move(box.x + 20, box.y + box.height + 20);
+  await expect(page.getByRole('button', { name: /Open session$/ })).toBeVisible();
+  await page.mouse.move(box.x + 20, box.y + box.height + 120);
+  await expect(chart.locator('.picked')).toHaveCount(0);
+  await expect(page.getByText('Day’s best estimate')).toBeVisible();
 
   // The arrow keys step through the days, and read each out in a sentence.
   await chart.focus();
   await page.keyboard.press('Home');
   await expect(chart).toHaveAttribute('aria-valuenow', '1');
-  await expect(chart).toHaveAttribute('aria-valuetext', /e1RM \d+ from .*, \d+ sets?$/);
+  await expect(chart).toHaveAttribute(
+    'aria-valuetext',
+    /estimated max \d+ kilograms from .*, \d+ sets?$/,
+  );
   await page.keyboard.press('ArrowRight');
   await expect(chart).toHaveAttribute('aria-valuenow', '2');
-  await page.keyboard.press('End');
-  await expect(chart).toHaveAttribute('aria-valuenow', String(days));
   await page.keyboard.press('Escape');
-  await expect(chart.locator('circle.ring')).toHaveCount(0);
+  await expect(chart.locator('.picked')).toHaveCount(0);
 
-  // The range buttons switch; ten weeks of training fit in all of them.
-  const ranges = page.getByRole('group', { name: 'Range' });
-  await expect(ranges.getByRole('button', { name: '6M' })).toHaveAttribute('aria-pressed', 'true');
-  await ranges.getByRole('button', { name: '3M' }).click();
-  await expect(ranges.getByRole('button', { name: '3M' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(ranges.getByRole('button', { name: '6M' })).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.getByRole('slider', { name: /^Low-Bar Squat, e1RM/ })).toHaveAttribute(
-    'aria-valuemax',
-    String(days),
-  );
-  await ranges.getByRole('button', { name: 'All', exact: true }).click();
-  await expect(chart).toBeVisible();
-
-  // The same numbers as a table, day first: a row for the day's best, then a row for
-  // each of its sets.
-  await page.getByRole('button', { name: 'Show as table' }).click();
+  // The same numbers as a table, a row for each set.
+  await page.getByRole('button', { name: `Every set ${sets}` }).click();
   const table = page.getByRole('table');
-  await expect(table.getByRole('row')).toHaveCount(days + sets + 1);
-  await expect(table.getByRole('columnheader')).toHaveText(['Day', 'e1RM', 'Set', 'Kind']);
+  await expect(table.getByRole('row')).toHaveCount(sets + 1);
   await expect(table.locator('tbody')).toHaveCount(days);
-  await expect(table.getByRole('cell', { name: 'Estimate' }).first()).toBeVisible();
-  await expect(table.locator('tr.day').first().getByRole('cell').nth(1)).toHaveText(/× \d+/);
-});
+  await page.keyboard.press('Escape');
 
-test('labours lists the best weight at each rep count', async ({ page }) => {
-  await page.getByRole('button', { name: 'Labours' }).click();
-  await expect(page).toHaveURL(/#\/progress\/labours$/);
-
-  await pickSquat(page);
+  // The day picked, and the best set, open their sessions; coming back finds the same period.
+  await choice(page, 'Period', '3M').click();
+  await page.getByRole('button', { name: /^Best set/ }).click();
+  await expect(page).toHaveURL(/#\/session\//);
+  await page.getByRole('button', { name: 'Back' }).click();
+  await expect(choice(page, 'Period', '3M')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('tab', { name: 'Low-Bar Squat' })).toHaveAttribute(
     'aria-selected',
     'true',
   );
+});
+
+test('labours lists the best weight at each rep count', async ({ page }) => {
+  await show(page, 'Labours', 'Low-Bar Squat');
+  await expect(page).toHaveURL(/#\/progress\/labours$/);
 
   // One row for each of 1 to 10 reps; the ones never lifted say so.
-  await expect(page.getByRole('group', { name: /^10 reps/ })).toBeVisible();
-  await expect(page.getByRole('group', { name: /^9 reps, no record yet/ })).toBeVisible();
+  await expect(page.getByRole('listitem', { name: '10 reps, no record yet' })).toBeVisible();
+
+  await expect(page.getByText('Records by hand are edited in More, under Records.')).toBeVisible();
 
   // The single is the hand-entered one, edited under Records; the five is from a session.
-  const single = page.getByRole('link', { name: /^1 rep, 155 kilograms, .*by hand/ });
-  const five = page.getByRole('button', { name: /^5 reps, 142\.5 kilograms, .*Open the session$/ });
-  await expect(five).toBeVisible();
-  await single.click();
+  await page.getByRole('button', { name: /^1 rep, 155 kilograms, .*by hand/ }).click();
   await expect(page).toHaveURL(/#\/more\/records$/);
-  // The pick is not remembered across a visit elsewhere.
+  await expect(page.getByRole('heading', { name: 'Records' })).toBeVisible();
   await page.goBack();
-  await pickSquat(page);
-  await five.click();
+  await page
+    .getByRole('button', { name: /^5 reps, 142\.5 kilograms, .*Open the session$/ })
+    .click();
   await expect(page).toHaveURL(/#\/session\//);
 });
 
 test('labours has the same four tabs, and the pick carries over from strength', async ({
   page,
 }) => {
-  await page.getByRole('button', { name: 'Strength' }).click();
-  await page.getByRole('tab', { name: 'Bench Press' }).click();
+  await show(page, 'Strength', 'Bench Press');
   await page.getByRole('button', { name: 'Labours' }).click();
 
   const lifts = page.getByRole('tablist', { name: 'Lift' });
-  await expect(lifts.getByRole('tab')).toHaveText(['Squat', 'Bench', 'Sumo', 'Conv.']);
   await expect(lifts.getByRole('tab', { name: 'Bench Press' })).toHaveAttribute(
     'aria-selected',
     'true',
   );
-  await expect(page.getByRole('group', { name: /^10 reps/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Best at each rep count' })).toBeVisible();
 
   // A lift with no record shows the empty state under its tab.
   await lifts.getByRole('tab', { name: 'Sumo Deadlift' }).click();
   await expect(page.getByText('No records yet')).toBeVisible();
-  await expect(page.getByRole('group', { name: /^10 reps/ })).toBeHidden();
 });

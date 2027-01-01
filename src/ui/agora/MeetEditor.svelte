@@ -1,10 +1,11 @@
 <script lang="ts">
-  import type { CompetitionLift, Exercise } from '../../model';
-  import Button from '../kit/Button.svelte';
-  import Notes from '../kit/Notes.svelte';
-  import { LIFTS } from '../lifter';
+  import type { Exercise } from '../../model';
+  import Icon from '../kit/Icon.svelte';
+  import { LIFTS, type Problem } from '../lifter';
   import {
     EQUIPMENT_SUGGESTIONS,
+    hasAttempts,
+    isLiftable,
     LIFT_NAMES,
     meetExercises,
     rowExercise,
@@ -12,227 +13,291 @@
     type MeetForm,
   } from '../meets';
   import EntryForm from './EntryForm.svelte';
+  import Field from './Field.svelte';
 
   /**
-   * One meet, entered or changed: what is known about it, then the attempts as
-   * a 3 × 3 grid (a row for each lift, a column for each attempt). A row has
-   * one exercise to choose, from that lift's competition exercises, so sumo and
-   * conventional stay apart; an attempt is a weight, left empty when it was not
-   * taken, and whether the judges passed it. A meet already saved can be deleted.
+   * One meet, entered or changed, in a sheet: when and where, then the attempts
+   * once its day has come (a card for each lift), then the rest of what is
+   * known. An attempt is a weight, left empty when it was not taken, and
+   * whether the judges passed it. A lift with more than one competition
+   * exercise says which it was, so sumo and conventional stay apart.
    */
   interface Props {
+    open: boolean;
     form: MeetForm;
     library: readonly Exercise[];
     today: string;
-    problem: string | null;
-    /** An existing meet: the button that deletes it. */
-    ondelete?: (() => void) | null;
-    onsubmit: () => void;
-    oncancel: () => void;
+    dirty: boolean;
+    problem: Problem | null;
+    isNew: boolean;
+    onsubmit: () => Promise<void>;
+    onclose: () => void;
+    ondelete: () => void;
   }
   let {
+    open = $bindable(),
     form = $bindable(),
     library,
     today,
+    dirty,
     problem,
-    ondelete = null,
+    isNew,
     onsubmit,
-    oncancel,
+    onclose,
+    ondelete,
   }: Props = $props();
 
   const uid = $props.id();
-
-  function pick(lift: CompetitionLift, id: string): void {
-    form = withRowExercise(form, lift, id);
-  }
+  const lifted = $derived(isLiftable(form, today));
 </script>
 
-<EntryForm submitLabel={ondelete ? 'Save meet' : 'Add meet'} {problem} {onsubmit} {oncancel}>
-  <div class="field wide">
-    <label for="{uid}-name">Name</label>
-    <input id="{uid}-name" bind:value={form.name} autocomplete="off" placeholder="Nationals 2026" />
-  </div>
-  <div class="field">
-    <label for="{uid}-date">Date</label>
-    <input id="{uid}-date" type="date" bind:value={form.date} max={today} />
-  </div>
-  <div class="field">
-    <label for="{uid}-location">Location</label>
-    <input id="{uid}-location" bind:value={form.location} autocomplete="off" placeholder="Lisbon" />
-  </div>
-  <div class="field">
-    <label for="{uid}-federation">Federation</label>
-    <input
-      id="{uid}-federation"
-      bind:value={form.federation}
-      autocomplete="off"
-      placeholder="IPF"
-    />
-  </div>
-  <div class="field">
-    <label for="{uid}-class">Weight class</label>
-    <input id="{uid}-class" bind:value={form.weightClass} autocomplete="off" placeholder="83 kg" />
-  </div>
-  <div class="field">
-    <label for="{uid}-equipment">Equipment</label>
-    <input
-      id="{uid}-equipment"
-      bind:value={form.equipment}
-      list="{uid}-equipment-list"
-      autocomplete="off"
-      placeholder="raw"
-    />
-    <datalist id="{uid}-equipment-list">
-      {#each EQUIPMENT_SUGGESTIONS as option (option)}<option value={option}></option>{/each}
-    </datalist>
-  </div>
-  <div class="field">
-    <label for="{uid}-bw">Bodyweight, kg</label>
-    <input
-      id="{uid}-bw"
-      bind:value={form.bodyweight}
-      inputmode="decimal"
-      autocomplete="off"
-      placeholder="82.6"
-    />
-  </div>
-  <div class="field">
-    <label for="{uid}-placing">Placing</label>
-    <input
-      id="{uid}-placing"
-      bind:value={form.placing}
-      inputmode="numeric"
-      autocomplete="off"
-      placeholder="1"
-    />
-  </div>
+<EntryForm {open} full title={isNew ? 'New meet' : 'Meet'} {dirty} {problem} {onsubmit} {onclose}>
+  <ul class="group">
+    <Field label="Name" name="name" {problem}>
+      {#snippet children(input)}
+        <input {...input} bind:value={form.name} autocomplete="off" placeholder="Nationals" />
+      {/snippet}
+    </Field>
+    <Field label="Date" name="date" {problem}>
+      {#snippet children(input)}
+        <input {...input} type="date" bind:value={form.date} />
+      {/snippet}
+    </Field>
+    <Field label="Location" name="location" {problem}>
+      {#snippet children(input)}
+        <input {...input} bind:value={form.location} autocomplete="off" placeholder="Lisbon" />
+      {/snippet}
+    </Field>
+  </ul>
 
-  <div class="wide attempts" role="group" aria-labelledby="{uid}-attempts">
-    <p class="label" id="{uid}-attempts">Attempts, kg</p>
-    {#each LIFTS as lift (lift)}
-      <div class="lift">
-        <div class="head">
-          <label class="caps" for="{uid}-ex-{lift}">{LIFT_NAMES[lift]}</label>
-          <select
-            id="{uid}-ex-{lift}"
-            value={rowExercise(form, lift)}
-            onchange={(event) => pick(lift, event.currentTarget.value)}
-          >
-            {#each meetExercises(library, lift) as exercise (exercise.id)}
-              <option value={exercise.id}>{exercise.name}</option>
+  {#if lifted || hasAttempts(form)}
+    <h3 class="sec">Attempts <span class="meta">kg</span></h3>
+    <div class="lifts">
+      {#each LIFTS as lift (lift)}
+        {@const options = meetExercises(library, lift)}
+        {@const wrong = problem?.field.startsWith(`${lift}-`) ? problem : null}
+        <div class="lift" role="group" aria-label={LIFT_NAMES[lift]}>
+          <div class="head">
+            <span class="name">{LIFT_NAMES[lift]}</span>
+            {#if options.length > 1}
+              <span class="which">
+                <select
+                  aria-label={LIFT_NAMES[lift]}
+                  value={rowExercise(form, lift)}
+                  onchange={(event) =>
+                    (form = withRowExercise(form, lift, event.currentTarget.value))}
+                >
+                  {#each options as exercise (exercise.id)}
+                    <option value={exercise.id}>{exercise.name}</option>
+                  {/each}
+                </select>
+                <Icon name="down" size={13} stroke={2.4} />
+              </span>
+            {/if}
+          </div>
+          <div class="slots">
+            {#each form.lifts[lift] as attempt, i (i)}
+              <div class="slot">
+                <input
+                  class="figure-num"
+                  bind:value={attempt.kg}
+                  inputmode="decimal"
+                  autocomplete="off"
+                  aria-label="{LIFT_NAMES[lift]} attempt {i + 1}, kg"
+                  aria-invalid={wrong?.field === `${lift}-${i + 1}` ? 'true' : undefined}
+                  aria-describedby={wrong ? `${uid}-${lift}` : undefined}
+                  placeholder="–"
+                />
+                <button
+                  type="button"
+                  class:missed={!attempt.good}
+                  role="switch"
+                  aria-checked={attempt.good}
+                  aria-label="{LIFT_NAMES[lift]} attempt {i + 1} good"
+                  disabled={attempt.kg.trim() === ''}
+                  onclick={() => (attempt.good = !attempt.good)}
+                >
+                  <Icon name={attempt.good ? 'check' : 'close'} size={15} stroke={2.6} />
+                  {attempt.good ? 'Good' : 'Missed'}
+                </button>
+              </div>
             {/each}
-          </select>
+          </div>
+          {#if wrong}<p class="problem" id="{uid}-{lift}" role="alert">{wrong.text}</p>{/if}
         </div>
-        <div class="slots">
-          {#each form.lifts[lift] as attempt, i (i)}
-            <div class="slot">
-              <input
-                class="figure-num"
-                bind:value={attempt.kg}
-                inputmode="decimal"
-                autocomplete="off"
-                aria-label="{LIFT_NAMES[lift]} attempt {i + 1}, kg"
-                placeholder="–"
-              />
-              <button
-                type="button"
-                class="verdict"
-                class:missed={!attempt.good}
-                role="switch"
-                aria-checked={attempt.good}
-                aria-label="{LIFT_NAMES[lift]} attempt {i + 1} good"
-                disabled={attempt.kg.trim() === ''}
-                onclick={() => (attempt.good = !attempt.good)}
-                >{attempt.good ? 'Good' : 'Missed'}</button
-              >
-            </div>
-          {/each}
-        </div>
-      </div>
-    {/each}
-  </div>
-
-  <div class="field wide">
-    <label for="{uid}-notes">Notes, if any</label>
-    <Notes id="{uid}-notes" label="Notes" saved={ondelete !== null} bind:value={form.notes} />
-  </div>
-
-  {#if ondelete}
-    <div class="wide">
-      <Button variant="danger" full onclick={ondelete}>Delete meet</Button>
+      {/each}
     </div>
+    <p class="group-foot">
+      Leave an attempt empty if you did not take it. Tap Good to mark it missed.
+    </p>
+  {:else}
+    <p class="group-foot">Come back on the day to enter your attempts.</p>
+  {/if}
+
+  <h3 class="sec">Details</h3>
+  <ul class="group">
+    <Field label="Federation" name="federation" {problem}>
+      {#snippet children(input)}
+        <input {...input} bind:value={form.federation} autocomplete="off" placeholder="IPF" />
+      {/snippet}
+    </Field>
+    <Field label="Weight class" name="class" {problem}>
+      {#snippet children(input)}
+        <input {...input} bind:value={form.weightClass} autocomplete="off" placeholder="83 kg" />
+      {/snippet}
+    </Field>
+    <Field label="Equipment" name="equipment" {problem}>
+      {#snippet children(input)}
+        <input
+          {...input}
+          bind:value={form.equipment}
+          list="{uid}-equipment"
+          autocomplete="off"
+          autocapitalize="off"
+          placeholder="raw"
+        />
+        <datalist id="{uid}-equipment">
+          {#each EQUIPMENT_SUGGESTIONS as option (option)}<option value={option}></option>{/each}
+        </datalist>
+      {/snippet}
+    </Field>
+    {#if lifted || form.bodyweight.trim() !== ''}
+      <Field label="Bodyweight, kg" name="bodyweight" {problem}>
+        {#snippet children(input)}
+          <input
+            {...input}
+            bind:value={form.bodyweight}
+            inputmode="decimal"
+            autocomplete="off"
+            placeholder="82.6"
+          />
+        {/snippet}
+      </Field>
+    {/if}
+    {#if lifted || form.placing.trim() !== ''}
+      <Field label="Placing" name="placing" {problem}>
+        {#snippet children(input)}
+          <input
+            {...input}
+            bind:value={form.placing}
+            inputmode="numeric"
+            autocomplete="off"
+            placeholder="1"
+          />
+        {/snippet}
+      </Field>
+    {/if}
+  </ul>
+
+  <h3 class="sec">Notes</h3>
+  <div class="card notes">
+    <textarea
+      bind:value={form.notes}
+      rows="3"
+      aria-label="Notes"
+      autocapitalize="sentences"
+      placeholder="How it went, what to do next time"></textarea>
+  </div>
+
+  {#if !isNew}
+    <ul class="group gone">
+      <li class="row-link">
+        <button type="button" onclick={ondelete}><span class="destroy">Delete meet</span></button>
+      </li>
+    </ul>
   {/if}
 </EntryForm>
 
 <style>
-  .attempts {
+  .lifts {
     display: grid;
-    gap: var(--space-3);
+    gap: 10px;
+    margin: 0 var(--gutter);
   }
-
-  .label {
-    margin: 0;
-    font: var(--fw-strong) var(--fs-label) / 1 var(--font-display);
-    letter-spacing: var(--ls-caps);
-    text-transform: uppercase;
-    color: var(--ink-2);
-  }
-
   .lift {
-    display: grid;
-    gap: var(--space-1);
+    padding: 6px var(--space-3) var(--space-3);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
   }
-
   .head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
+    min-height: var(--tap);
+    padding: 0 4px;
   }
-
-  .head .caps {
-    flex: none;
-    width: 4.75rem;
+  .head .name {
+    font-size: 18px;
   }
-
-  .head select {
-    flex: 1;
+  .which {
+    display: flex;
+    align-items: center;
     min-width: 0;
+    color: var(--accent);
   }
-
+  select {
+    min-width: 0;
+    padding: 0 6px;
+    background: none;
+    font-size: 16px;
+    text-align: right;
+    text-align-last: right;
+  }
   .slots {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--space-2);
   }
-
   .slot {
-    display: grid;
-    gap: var(--space-1);
+    border-radius: var(--radius-md);
+    background: var(--fill);
   }
-
   .slot input {
     width: 100%;
-    min-width: 0;
+    height: 50px;
+    padding: 6px 4px 0;
+    border-radius: var(--radius-md);
+    background: none;
+    font-size: 22px;
     text-align: center;
-    font-size: var(--fs-row);
   }
-
-  .verdict {
-    min-height: 40px;
-    border: var(--hairline) solid var(--line-strong);
-    border-radius: var(--radius-sm);
-    font: italic var(--fs-meta) / 1 var(--font-text);
-    color: var(--ink);
+  .slot button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    width: 100%;
+    font-size: var(--fs-meta);
+    font-weight: var(--fw-medium);
+    color: var(--success);
   }
-
-  .verdict.missed {
-    border-color: var(--danger);
+  .slot .missed {
     color: var(--danger);
-    text-decoration: line-through;
+  }
+  .slot button:disabled {
+    visibility: hidden;
+  }
+  .lift .problem {
+    padding: var(--space-2) 4px 0;
+    font-size: var(--fs-meta);
+    line-height: var(--lh-snug);
   }
 
-  .verdict:disabled {
-    opacity: 0.4;
+  .notes {
+    padding: 4px;
+  }
+  .notes textarea {
+    min-height: 92px;
+    padding: 10px 12px;
+    border-radius: 20px;
+    background: none;
+    field-sizing: content;
+  }
+  .notes textarea:focus {
+    box-shadow: none;
+  }
+  .gone {
+    margin-top: var(--space-6);
   }
 </style>

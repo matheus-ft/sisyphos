@@ -41,9 +41,9 @@
   .card {
     max-width: 22rem;
     margin: var(--space-2) auto 0;
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     overflow: hidden;
-    box-shadow: var(--shadow-2);
+    box-shadow: var(--shadow-float);
   }
 
   img {

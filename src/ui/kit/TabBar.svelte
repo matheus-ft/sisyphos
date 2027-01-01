@@ -1,38 +1,50 @@
 <script lang="ts">
-  import { routeHash, type Tab } from '../route';
+  import type { Tab } from '../route';
+  import { routeHash } from '../route';
+  import Icon, { type IconName } from './Icon.svelte';
 
   /**
-   * The four tabs, fixed to the foot of the screen: the Greek word large, the
-   * English small beneath. Each is a link to its hash route. While a session
-   * runs, the shell points Train back at it.
+   * The four tabs, floating over the foot of the screen: a glyph and a plain
+   * word each.
    */
   interface Props {
     current: Tab;
-    /** Where Train leads: the running session's route while there is one. */
-    trainHref?: string;
-    /** Conflicts waiting, marked on Agora. */
+    /** Conflicts waiting, marked on More. */
     conflicts?: number;
+    ontab: (tab: Tab) => void;
   }
-  let { current, trainHref = routeHash({ name: 'train' }), conflicts = 0 }: Props = $props();
+  let { current, conflicts = 0, ontab }: Props = $props();
 
-  const tabs = $derived<{ tab: Tab; greek: string; english: string; href: string }[]>([
-    { tab: 'train', greek: 'Askēsis', english: 'Train', href: trainHref },
-    { tab: 'history', greek: 'Historia', english: 'History', href: routeHash({ name: 'history' }) },
+  const TABS: { tab: Tab; label: string; icon: IconName; href: string }[] = [
+    { tab: 'train', label: 'Train', icon: 'barbell', href: routeHash({ name: 'train' }) },
+    { tab: 'history', label: 'History', icon: 'clock', href: routeHash({ name: 'history' }) },
     {
       tab: 'progress',
-      greek: 'Athloi',
-      english: 'Progress',
+      label: 'Progress',
+      icon: 'climb',
       href: routeHash({ name: 'progress', view: 'body' }),
     },
-    { tab: 'more', greek: 'Agora', english: 'More', href: routeHash({ name: 'more', page: null }) },
-  ]);
+    { tab: 'more', label: 'More', icon: 'temple', href: routeHash({ name: 'more', page: null }) },
+  ];
+
+  /** A tab is not a step in the history, as a followed link would make it. */
+  function tap(event: MouseEvent, tab: Tab): void {
+    event.preventDefault();
+    ontab(tab);
+  }
 </script>
 
-<nav class="tabbar" aria-label="Sections">
-  {#each tabs as t (t.tab)}
-    <a class="tab" href={t.href} aria-current={current === t.tab ? 'page' : undefined}>
-      <span class="gr" lang="grc-Latn">{t.greek}</span>
-      <span class="en">{t.english}</span>
+<nav class="tabbar glass" aria-label="Sections">
+  {#each TABS as t (t.tab)}
+    {@const on = current === t.tab}
+    <a
+      class="tab"
+      href={t.href}
+      aria-current={on ? 'page' : undefined}
+      onclick={(e) => tap(e, t.tab)}
+    >
+      <Icon name={t.icon} size={25} stroke={on ? 2.2 : 1.8} />
+      <span>{t.label}</span>
       {#if t.tab === 'more' && conflicts > 0}
         <span
           class="badge"
@@ -46,17 +58,12 @@
 
 <style>
   .tabbar {
-    position: fixed;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: var(--z-tabbar);
     display: grid;
     grid-template-columns: repeat(4, 1fr);
-    height: var(--tabbar-total);
-    padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
-    background: var(--surface);
-    border-top: var(--hairline) solid var(--line);
+    height: var(--tabbar-h);
+    padding: 4px;
+    border-radius: var(--radius-pill);
+    view-transition-name: tabs;
   }
 
   .tab {
@@ -65,51 +72,30 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
-    min-height: var(--tap);
-    text-decoration: none;
-  }
-
-  /* Mixed case, so Cinzel's small capitals keep "Historia" inside a quarter of 375. */
-  .gr {
-    font: var(--fw-display) var(--fs-tab) / 1.05 var(--font-display);
-    letter-spacing: 0.04em;
-    color: var(--ink-2);
-  }
-
-  .en {
-    font: italic var(--fs-tab-en) / 1 var(--font-text);
-    color: var(--muted);
-  }
-
-  .tab[aria-current='page'] .gr {
+    gap: 1px;
+    border-radius: var(--radius-pill);
     color: var(--ink);
+    font-size: 11px;
+    font-weight: var(--fw-medium);
+    line-height: 1.2;
   }
-
-  .tab[aria-current='page'] .en {
-    color: var(--ink-2);
+  .tab:active {
+    background: var(--fill);
   }
-
-  .tab[aria-current='page']::before {
-    content: '';
-    position: absolute;
-    top: -1px;
-    left: 50%;
-    width: 32px;
-    height: 3px;
-    margin-left: -16px;
-    border-radius: 0 0 2px 2px;
-    background: var(--accent);
+  .tab[aria-current='page'] {
+    background: color-mix(in srgb, var(--accent-wash) 80%, transparent);
+    color: var(--accent);
+    font-weight: var(--fw-strong);
   }
 
   .badge {
     position: absolute;
-    top: 9px;
-    left: calc(50% + 26px);
+    top: 7px;
+    left: calc(50% + 10px);
     width: 9px;
     height: 9px;
     border-radius: 50%;
     background: var(--warning);
-    box-shadow: 0 0 0 2px var(--surface);
+    box-shadow: 0 0 0 2px var(--glass-solid);
   }
 </style>

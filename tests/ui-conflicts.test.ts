@@ -8,10 +8,12 @@ import {
   deviceLabel,
   diffLines,
   diffWords,
+  keepQuestion,
   keptMessage,
   noticeCopy,
   noticeShown,
   whenLabel,
+  type SideLine,
 } from '../src/ui/conflicts';
 
 const names = new Map([
@@ -77,7 +79,7 @@ describe('a conflict, as the sync screen shows it', () => {
   });
 
   it('shows a version that was deleted as deleted', () => {
-    expect(describeConflict(record({}), null, names).current).toEqual(['deleted']);
+    expect(describeConflict(record({}), null, names).current).toEqual(['Deleted']);
   });
 
   it('shows a table row by its key and its cells', () => {
@@ -171,7 +173,7 @@ describe('the lines of two versions, side by side', () => {
   it('shows a deletion as every line of the other version changed', () => {
     const view = describeConflict(record({ version: null }), session(8), names);
     expect(view.diff.every((r) => !r.same)).toBe(true);
-    expect(view.diff[0].saved).toBe('deleted');
+    expect(view.diff[0].saved).toBe('Deleted');
   });
 });
 
@@ -265,8 +267,8 @@ describe('the card of a conflict', () => {
   it('marks only the changed figure in each version, with when each was changed', () => {
     const view = describeConflict(record({ device_id: 'laptop' }), session(8), names, here);
     const [mine, theirs] = view.sides;
-    expect(changed(mine.lines[0])).toEqual(['8']);
-    expect(changed(theirs.lines[0])).toEqual(['8.5']);
+    expect(changed(mine.lines[0].spans)).toEqual(['8']);
+    expect(changed(theirs.lines[0].spans)).toEqual(['8.5']);
     expect(mine.when).toBe('2026-10-04T17:30:00.000Z');
   });
 
@@ -405,14 +407,14 @@ describe('a conflict on a meet', () => {
   it('gives one line for each attempt taken, as lift, number, exercise, weight and verdict', () => {
     const view = describeConflict(about(meet()), meet(), names, here);
     expect(view.current).toEqual([
-      'Date: 2026-05-16',
+      'Date: Saturday 16 May',
       'Location: Lisbon',
       'Equipment: raw',
       'Bodyweight: 82.6 kg',
       'Placing: 2',
-      'Squat 1 · Low-Bar Squat · 200 kg · good',
-      'Squat 2 · Low-Bar Squat · 205 kg · missed',
-      'Deadlift 1 · Sumo Deadlift · 240 kg · good',
+      'Squat 1: Low-Bar Squat, 200 kg, good',
+      'Squat 2: Low-Bar Squat, 205 kg, missed',
+      'Deadlift 1: Sumo Deadlift, 240 kg, good',
     ]);
     expect(view.diff.every((row) => row.same)).toBe(true);
   });
@@ -431,14 +433,14 @@ describe('a conflict on a meet', () => {
     const view = describeConflict(about(changed), meet(), names, here);
     expect(view.diff.filter((row) => !row.same)).toEqual([
       {
-        current: 'Squat 2 · Low-Bar Squat · 205 kg · missed',
-        saved: 'Squat 2 · Low-Bar Squat · 205 kg · good',
+        current: 'Squat 2: Low-Bar Squat, 205 kg, missed',
+        saved: 'Squat 2: Low-Bar Squat, 205 kg, good',
         same: false,
       },
     ]);
-    const marked = (lines: { text: string; changed: boolean }[][]) =>
+    const marked = (lines: SideLine[]) =>
       lines
-        .flat()
+        .flatMap((line) => line.spans)
         .filter((s) => s.changed)
         .map((s) => s.text);
     expect(marked(view.sides[0].lines)).toEqual(['missed']);
@@ -457,7 +459,7 @@ describe('a conflict on a meet', () => {
     });
     const view = describeConflict(about(third), meet(), names, here);
     expect(view.diff.filter((row) => !row.same)).toEqual([
-      { current: null, saved: 'Squat 3 · Low-Bar Squat · 210 kg · good', same: false },
+      { current: null, saved: 'Squat 3: Low-Bar Squat, 210 kg, good', same: false },
     ]);
   });
 
@@ -496,8 +498,24 @@ describe('a library conflict', () => {
     } as LibraryConflict);
     expect(view.title).toBe('Two versions of one exercise');
     expect(view.sides.map((s) => s.keepMine)).toEqual([false, true]);
-    expect(changed(view.sides[0].lines[1])).toEqual(['high']);
-    expect(changed(view.sides[1].lines[1])).toEqual(['low']);
+    expect(changed(view.sides[0].lines[1].spans)).toEqual(['close']);
+    expect(changed(view.sides[1].lines[1].spans)).toEqual(['distant']);
+    expect(view.alike).toBe(5);
+  });
+
+  it('shows a difference in anything the lifter can set', () => {
+    const shipped = exercise('Pause Squat', 'high_spec');
+    const sides = (addition: Exercise) =>
+      describeLibraryConflict({ id: 'pause_squat', shipped, addition } as LibraryConflict).sides;
+    for (const change of [
+      { default_unit: 'lb' },
+      { load_type: 'bw_plus' },
+      { unilateral: true },
+      { base_lift: null },
+    ] as Partial<Exercise>[]) {
+      const [app, yours] = sides({ ...shipped, ...change });
+      expect([...app.lines, ...yours.lines].some((line) => line.state !== 'same')).toBe(true);
+    }
   });
 });
 
@@ -516,7 +534,7 @@ describe('when a version was changed', () => {
   });
 });
 
-describe('whether the full-screen notice is up', () => {
+describe('whether the notice is up', () => {
   const gate = { requested: true, count: 2, inSession: false, finishing: false, takeover: false };
 
   it('is up when asked for and conflicts remain', () => {
@@ -542,6 +560,73 @@ describe('whether the full-screen notice is up', () => {
   it('goes once none is left, or once the lifter said Later', () => {
     expect(noticeShown({ ...gate, count: 0 })).toBe(false);
     expect(noticeShown({ ...gate, requested: false })).toBe(false);
+  });
+});
+
+describe('what a version lacks, or shares', () => {
+  const here = { id: 'phone', name: '' };
+
+  it('says a line the other has and this one does not as missing', () => {
+    const noted = { ...session(8), notes: 'Belt on' };
+    const { sides, alike } = describeConflict(
+      record({ device_id: 'laptop', version: noted }),
+      session(8),
+      names,
+      here,
+    );
+    expect(sides[0].lines.map((line) => line.state)).toEqual(['same', 'missing']);
+    expect(text(sides[0].lines[1].spans)).toBe('Notes: Belt on');
+    expect(sides[1].lines.map((line) => line.state)).toEqual(['same', 'changed']);
+    expect(alike).toBe(1);
+  });
+
+  it('shows a deleted version and the whole of the other, with nothing marked', () => {
+    const { sides, alike } = describeConflict(
+      record({ device_id: 'laptop', version: null }),
+      session(8),
+      names,
+      here,
+    );
+    expect(sides.map((side) => side.deleted)).toEqual([false, true]);
+    expect(sides.flatMap((side) => side.lines.flatMap((line) => changed(line.spans)))).toEqual([]);
+    expect(alike).toBe(0);
+  });
+
+  it('shows what else differs in a session: bodyweight, notes, sets not done', () => {
+    const other = structuredClone(session(8));
+    other.bodyweight_kg = 82.5;
+    other.exercises[0].notes = 'High bar';
+    other.exercises[0].performed.push({
+      ...other.exercises[0].performed[0],
+      id: 's2',
+      state: 'pending',
+    });
+    expect(describeConflict(record({ version: other }), session(8), names, here).saved).toEqual([
+      'Bodyweight: 82.5 kg',
+      `Low-Bar Squat: ${set('140 × 5 @ 8')}`,
+      'Low-Bar Squat: 1 set not done',
+      'Low-Bar Squat notes: High bar',
+    ]);
+  });
+});
+
+describe('what is asked before a version is kept', () => {
+  const phone = { device: 'This phone', deleted: false };
+  const other = { device: 'Another device', deleted: false };
+
+  it('says what happens to the other version', () => {
+    const asked = keepQuestion(phone, other);
+    expect(asked.title).toBe('Keep the version from this phone?');
+    expect(asked.body).toContain('replaces the one from another device');
+    expect(asked.body).toContain('cannot undo');
+  });
+
+  it('says a deletion as one, whichever side it is on', () => {
+    expect(keepQuestion({ ...phone, deleted: true }, other).title).toBe('Keep it deleted?');
+    expect(keepQuestion({ ...phone, deleted: true }, other).confirmLabel).toBe('Delete it');
+    expect(keepQuestion(phone, { ...other, deleted: true }).body).toContain(
+      'was deleted on another device',
+    );
   });
 });
 

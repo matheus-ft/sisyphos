@@ -59,5 +59,5 @@ export function formatInterval(i: Interval | null, unit = ''): string {
   if (lo === null && hi === null) return 'open';
   if (hi === null) return `≥${lo}${u}`;
   if (lo === null) return `≤${hi}${u}`;
-  return lo === hi ? `${lo}${u}` : `${lo}-${hi}${u}`;
+  return lo === hi ? `${lo}${u}` : `${lo}–${hi}${u}`;
 }

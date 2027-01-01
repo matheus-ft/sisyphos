@@ -79,6 +79,14 @@ export const ATTEMPTS_COLUMNS = [
   'good',
 ] as const;
 
+/**
+ * Words the lifter typed, for a cell. A spreadsheet runs one that starts like a
+ * formula ("-5 kg next time"), so it gets the apostrophe that says text. Only
+ * here: the log's own tables read back exactly what was typed.
+ */
+const words = (text: string | null | undefined): string =>
+  text == null ? '' : /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+
 const cell = (n: number | null | undefined): string => (n == null ? '' : String(n));
 
 /**
@@ -156,13 +164,13 @@ export function sessionsCsv(sessions: readonly Session[]): string {
       s.date,
       s.tz,
       cell(durationMin(s)),
-      s.label.name ?? '',
+      words(s.label.name),
       cell(s.label.block),
       cell(s.label.week),
       cell(s.label.day),
-      s.label.weekday ?? '',
+      words(s.label.weekday),
       cell(s.bodyweight_kg),
-      s.notes ?? '',
+      words(s.notes),
     ]),
   );
 }
@@ -177,18 +185,18 @@ export function meetsCsv(meets: readonly Meet[]): string {
     meetOrder(meets).map((m) => [
       m.id,
       m.date,
-      m.name ?? '',
-      m.location ?? '',
-      m.federation ?? '',
-      m.weight_class ?? '',
-      m.equipment ?? '',
+      words(m.name),
+      words(m.location),
+      words(m.federation),
+      words(m.weight_class),
+      words(m.equipment),
       cell(m.bodyweight_kg),
       cell(m.placing),
       cell(liftBest(m.lifts.squat)?.weight_kg),
       cell(liftBest(m.lifts.bench)?.weight_kg),
       cell(liftBest(m.lifts.deadlift)?.weight_kg),
       cell(meetTotal(m)),
-      m.notes ?? '',
+      words(m.notes),
     ]),
   );
 }

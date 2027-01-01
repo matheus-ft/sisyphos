@@ -2,7 +2,6 @@ import type { Exercise, Id, IsoDate, PerformedSet, Session } from '../model';
 import {
   addDays,
   dateOf,
-  dayAndMonth,
   daysInMonth,
   MONTH_NAMES,
   weekdayIndex,
@@ -36,6 +35,8 @@ export interface HistoryRow {
   pendingSets: number;
   /** With a filter on: that exercise's best set that day, else null. */
   best: BestSet | null;
+  /** Another session listed is of the same day, so this one needs its time to be told apart. */
+  shared: boolean;
 }
 
 export interface WeekCounts {
@@ -50,8 +51,6 @@ export interface WeekCounts {
 export interface HistoryWeek {
   /** The Monday. */
   start: IsoDate;
-  /** "Week of 28 September". */
-  label: string;
   rows: HistoryRow[];
   counts: WeekCounts;
 }
@@ -109,15 +108,19 @@ export function historyWeeks(
     ? (library.find((e) => e.id === filter.exerciseId) ?? null)
     : null;
   const weeks = new Map<IsoDate, HistoryRow[]>();
+  const listed = sessions.filter(
+    (s) => !filter.exerciseId || s.exercises.some((e) => e.exercise_id === filter.exerciseId),
+  );
+  const ofDay = new Map<IsoDate, number>();
+  for (const { date } of listed) ofDay.set(date, (ofDay.get(date) ?? 0) + 1);
 
-  for (const session of [...sessions].sort(compareSessions).reverse()) {
-    if (filter.exerciseId && !session.exercises.some((e) => e.exercise_id === filter.exerciseId))
-      continue;
+  for (const session of listed.sort(compareSessions).reverse()) {
     const row: HistoryRow = {
       session,
       planned: session.started_at === null && session.ended_at === null,
       pendingSets: pendingOf(session),
       best: exercise ? bestSetOf(session, exercise, filter.bodyweightAt) : null,
+      shared: ofDay.get(session.date)! > 1,
     };
     const start = weekStart(session.date);
     weeks.set(start, [...(weeks.get(start) ?? []), row]);
@@ -127,7 +130,6 @@ export function historyWeeks(
     .sort(([a], [b]) => b.localeCompare(a))
     .map(([start, rows]) => ({
       start,
-      label: `Week of ${dayAndMonth(start)}`,
       rows,
       counts: {
         sessions: rows.length,

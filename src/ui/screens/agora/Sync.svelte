@@ -5,45 +5,58 @@
   import { app } from '../../app.svelte';
   import Button from '../../kit/Button.svelte';
   import Icon from '../../kit/Icon.svelte';
-  import ScreenHeader from '../../kit/ScreenHeader.svelte';
-  import { routeHash } from '../../route';
-  import { statusLine } from '../../status';
+  import NavBar from '../../kit/NavBar.svelte';
+  import { openLayer } from '../../layers';
+  import { confirmDialog, showToast } from '../../overlays.svelte';
+  import { syncState } from '../../status';
   import Setup from './Setup.svelte';
 
   /**
-   * Whether this phone's log is also in the log repo, the repo and token it
-   * syncs with, and syncing now. A device not set up gets the setup form here.
+   * Whether this phone's log is also in the log repo, syncing now, and the repo
+   * and token it syncs with, which can be changed or taken off the phone. A
+   * phone with none gets the setup form here.
    */
+
+  const TOKENS = 'https://github.com/settings/personal-access-tokens';
 
   let repo = $state('');
   let token = $state('');
+  /** The settings are read: until then the setup form would not know the last repo. */
+  let read = $state(false);
   let syncing = $state(false);
   let changing = $state(false);
 
-  const line = $derived(app.status ? statusLine(app.status, false) : null);
-  const notSetUp = $derived(app.status?.status === 'not_set_up');
-  const busy = $derived(syncing || app.status?.status === 'syncing');
-  /** The way out of a sync that stopped on the token or the repo, rather than Sync now. */
+  const status = $derived(app.status);
+  const now = $derived(status ? syncState(status, app.inSession) : null);
+  const notSetUp = $derived(status?.status === 'not_set_up');
+  const busy = $derived(syncing || status?.status === 'syncing');
+  /** What gets a stopped sync going, where syncing again cannot. */
   const fix = $derived(
-    app.status?.status === 'needs_token'
+    status?.status === 'needs_token'
       ? 'Paste a new token'
-      : app.status?.status === 'repo_problem'
-        ? 'Change repo or token'
+      : status?.status === 'repo_problem'
+        ? 'Change repository or token'
         : null,
   );
+
+  const leave = () => app.back({ name: 'more', page: null });
 
   $effect(() => {
     // Reread when the status changes: a setup just finished changes both.
     void app.status;
-    void read();
+    void settings();
+  });
+  $effect(() => {
+    if (changing) return openLayer(() => (changing = false));
   });
 
-  async function read(): Promise<void> {
+  async function settings(): Promise<void> {
     const storage = app.storage;
     if (!storage) return;
-    const settings = await storage.store.settings();
-    repo = settings.owner ? `${settings.owner}/${settings.repo}` : '';
-    token = maskToken(settings.token);
+    const saved = await storage.store.settings();
+    repo = saved.owner ? `${saved.owner}/${saved.repo}` : '';
+    token = maskToken(saved.token);
+    read = true;
   }
 
   async function syncNow(): Promise<void> {
@@ -56,137 +69,167 @@
     }
     await app.load();
   }
+
+  async function removeToken(): Promise<void> {
+    const waiting = status?.exposure.unsyncedDocuments ?? 0;
+    const ok = await confirmDialog({
+      title: 'Remove the token?',
+      body: `Sync stops, and your sessions stay on this phone.${
+        waiting > 0
+          ? ` ${waiting} ${waiting === 1 ? 'change has' : 'changes have'} not been synced yet.`
+          : ''
+      } The token itself still works until you revoke it on GitHub.`,
+      confirmLabel: 'Remove token',
+      cancelLabel: 'Keep it',
+      danger: true,
+    });
+    if (!ok) return;
+    if (await app.disconnect()) showToast({ message: 'Token removed from this phone' });
+  }
 </script>
 
-{#if notSetUp || changing}
+{#snippet tokens(label: string)}
+  <ul class="group apart">
+    <li class="row-link">
+      <a href={TOKENS} target="_blank" rel="noopener">
+        <span class="grow act">{label}</span>
+        <span class="act"><Icon name="link" size={18} /></span>
+      </a>
+    </li>
+  </ul>
+{/snippet}
+
+{#if !read || !now}
+  <NavBar title="Sync" back={{ onclick: leave }} />
+{:else if notSetUp || changing}
   <Setup
-    back={{
-      href: changing ? undefined : routeHash({ name: 'more', page: null }),
-      onclick: changing ? () => (changing = false) : undefined,
-    }}
+    known={repo}
+    back={{ onclick: changing ? () => (changing = false) : leave }}
     onclose={() => (changing = false)}
   />
-{:else}
-  <ScreenHeader title="Sync" back={{ href: routeHash({ name: 'more', page: null }) }} />
-
-  {#if line}
-    <div class="card status" class:alarm={line.alarm} role="status">
-      <div class="now">
-        {#if busy}
-          <StoneSpinner />
-        {:else if line.alarm}
-          <span class="warn"><Icon name="warn" /></span>
-        {:else}
-          <span class="ok"><Icon name="check" /></span>
-        {/if}
-        <p>{line.text}</p>
-      </div>
-      {#if app.status}<p class="meta">{app.status.exposure.message}</p>{/if}
-      {#if fix}
-        <!-- Syncing again cannot help until the repo or token changes. -->
-        <Button variant="primary" bench full onclick={() => (changing = true)}>{fix}</Button>
-      {:else}
-        <Button variant="primary" bench full disabled={busy || !repo} onclick={syncNow}
-          >{busy ? 'Syncing…' : 'Sync now'}</Button
-        >
-      {/if}
-    </div>
+  {#if notSetUp && repo}
+    {@render tokens('Revoke the old token on GitHub')}
   {/if}
+{:else}
+  <NavBar title="Sync" back={{ onclick: leave }} />
 
-  <p class="sec caps">Log repo</p>
+  <section class="card state" aria-labelledby="sync-state">
+    <span class="mark {now.tone}">
+      {#if busy}
+        <StoneSpinner size={30} />
+      {:else}
+        <Icon
+          name={now.tone === 'safe' ? 'check' : now.tone === 'alarm' ? 'warn' : 'cloud'}
+          size={28}
+        />
+      {/if}
+    </span>
+    <div role="status">
+      <h2 id="sync-state">{now.title}</h2>
+      <p class="meta">{now.detail}</p>
+    </div>
+    {#if fix}
+      <Button variant="primary" bench full onclick={() => (changing = true)}>{fix}</Button>
+    {:else}
+      <Button variant="primary" bench full disabled={busy} onclick={syncNow}>Sync now</Button>
+    {/if}
+  </section>
+
+  <h2 class="sec">Repository</h2>
   <ul class="group">
     <li>
-      <span class="grow t">Repository</span>
-      <span class="v">{repo || 'none'}</span>
+      <span class="grow">Name</span>
+      <span class="v wraps">{repo}</span>
     </li>
     <li>
-      <span class="grow t">Token</span>
-      <span class="v tabular">{token}</span>
+      <span class="grow">Token</span>
+      <span class="v">{token}</span>
     </li>
     <li class="row-link">
       <button onclick={() => (changing = true)}>
-        <span class="grow t change">Change repo or token</span>
-        <Icon name="chev" size="sm" />
+        <span class="grow act">Change repository or token</span>
       </button>
     </li>
   </ul>
   <p class="group-foot">
-    The token is kept on this phone only, and shown here with its middle hidden.
+    Your log on GitHub is the archive, and this phone holds a copy. On a new phone, the same
+    repository brings everything back.
   </p>
 
-  <p class="sec caps">Export</p>
-  <ul class="group">
-    <ExportRow />
+  <ul class="group apart">
+    <li class="row-link">
+      <button onclick={removeToken}>
+        <span class="grow destroy">Remove the token from this phone</span>
+      </button>
+    </li>
   </ul>
   <p class="group-foot">
-    Every set and every session as a spreadsheet, for a notebook or a coach. Nothing is sent
-    anywhere.
+    Your sessions stay on this phone. The token itself works until you revoke it on GitHub.
   </p>
+  {@render tokens('Your tokens on GitHub')}
 
-  {#if app.status?.unreadable.length}
-    <p class="sec caps">Files sync skips</p>
-    <p class="group-foot top">
-      These files in the log repo are not in the form the app writes, so sync leaves them as they
-      are. Fix or remove them on github.com.
-    </p>
+  {#if status?.unreadable.length}
+    <h2 class="sec">Files sync skips</h2>
     <ul class="group">
-      {#each app.status.unreadable as path (path)}<li class="tabular path">{path}</li>{/each}
+      {#each status.unreadable as path (path)}<li class="path">{path}</li>{/each}
     </ul>
+    <p class="group-foot">
+      The app cannot read these files in your repository, so sync leaves them as they are. Fix or
+      remove them on GitHub.
+    </p>
   {/if}
 {/if}
 
+{#if read && !changing}
+  <h2 class="sec">Export</h2>
+  <ul class="group">
+    <ExportRow />
+  </ul>
+  <p class="group-foot">Spreadsheets of your log. They go only where you send them.</p>
+{/if}
+
 <style>
-  .status {
+  .state {
     display: grid;
-    gap: var(--space-3);
-    margin: var(--space-2) 12px 0;
-    padding: var(--space-4);
+    justify-items: center;
+    gap: var(--space-4);
+    margin-top: var(--space-2);
+    padding: var(--space-6) var(--space-4) var(--space-4);
+    text-align: center;
   }
-
+  .state .meta {
+    margin-top: var(--space-1);
+    text-wrap: balance;
+  }
+  .mark {
+    display: grid;
+    place-items: center;
+    width: 60px;
+    height: 60px;
+    border-radius: 50%;
+  }
+  .safe {
+    background: var(--success-wash);
+    color: var(--success);
+  }
+  .waiting {
+    --under: var(--raised);
+    background: var(--fill);
+    color: var(--ink-2);
+  }
   .alarm {
-    border-color: var(--warning);
     background: var(--warning-wash);
-  }
-
-  .now {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-  }
-
-  .now p {
-    font-size: var(--fs-lead);
-    font-weight: var(--fw-strong);
-    line-height: var(--lh-snug);
-  }
-
-  .warn,
-  .ok {
-    display: inline-flex;
-  }
-
-  .warn {
     color: var(--warning);
   }
 
-  .ok {
-    color: var(--success);
-  }
-
-  .group .v {
+  .wraps {
     overflow-wrap: anywhere;
     white-space: normal;
     text-align: right;
   }
-
-  .change {
-    color: var(--accent);
+  .apart {
+    margin-top: var(--space-6);
   }
-
-  .top {
-    margin-bottom: var(--space-2);
-  }
-
   .path {
     overflow-wrap: anywhere;
     font-size: var(--fs-meta);

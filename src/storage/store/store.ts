@@ -36,6 +36,14 @@ export interface SyncEntry {
   base_format: number | null;
 }
 
+/** A file the device holds, with the blob sha its sync entry gives it. */
+export interface StoredFile {
+  path: string;
+  /** The entry's `local_sha`, which `apply` writes together with the content it is the sha of. */
+  sha: string;
+  text: string;
+}
+
 export interface SyncMeta {
   /**
    * The newest commit the bases were moved against: every base describes that
@@ -100,6 +108,8 @@ export interface Settings {
   muscleCounting?: string;
   /** The appearance: 'system', 'light' or 'dark'; `readPrefs` treats anything else as 'system'. */
   theme?: string;
+  /** What the app is painted as: 'vase' or 'fresco'; `readPrefs` treats anything else as 'vase'. */
+  look?: string;
   /** The template folder (a program's name) pinned open at the top of Train; null for none. */
   pinnedFolder?: string | null;
 }
@@ -141,6 +151,15 @@ export interface Exclusive extends StoreReader {
 }
 
 export interface LocalStore extends StoreReader {
+  /**
+   * The files at these paths, sorted by path, all as of one moment; a path with
+   * no content is left out. For reading many at once: a read for each path
+   * costs a transaction for each. Each sha is read in the same transaction as
+   * its text, so it is that text's sha even while another tab writes, and need
+   * not be computed again.
+   */
+  files(paths: readonly string[]): Promise<StoredFile[]>;
+
   /**
    * Runs `fn` in the write queue: first in, first out, with no other write
    * interleaving. Resolves once `fn` has finished and everything it applied has

@@ -6,6 +6,7 @@ import {
   type Inflight,
   type LocalStore,
   type Settings,
+  type StoredFile,
   type StoreOp,
   type SyncEntry,
   type SyncMeta,
@@ -28,7 +29,10 @@ import { upgradeToFormat2, type Format1Records } from './upgrade';
  * - The device id is generated once, when the database is created, and kept.
  */
 
-export const DB_NAME = 'sisyphos';
+/** The database of a real log. */
+export const LOG_DB = 'sisyphos';
+/** The one this build opens: `npm run demo` keeps its made-up log apart. */
+export const DB_NAME = import.meta.env.MODE === 'demo' ? 'sisyphos-demo' : LOG_DB;
 
 /** Singleton stores hold their one record under this key. */
 const ONLY = 'current';
@@ -215,6 +219,35 @@ export class IndexedDbStore implements LocalStore {
 
   async content(path: string): Promise<string | null> {
     return this.withDb(async (db) => (await db.get('content', path))?.text ?? null);
+  }
+
+  async files(paths: readonly string[]): Promise<StoredFile[]> {
+    const wanted = [...new Set(paths)].sort();
+    if (wanted.length === 0) return [];
+    return this.withDb(async (db) => {
+      // One transaction over both stores: `write` replaces a file's content and
+      // its entry in one too, so this sees both before a write or both after it.
+      const tx = db.transaction(['content', 'sync']);
+      const content = tx.objectStore('content');
+      const sync = tx.objectStore('sync');
+      const range = IDBKeyRange.bound(wanted[0], wanted[wanted.length - 1]);
+      // Every session at once, as at launch, is one request for the stretch of
+      // keys they fill; a few files far apart are not worth reading all between.
+      const [texts, entries] =
+        (await content.count(range)) <= 2 * wanted.length
+          ? await Promise.all([content.getAll(range), sync.getAll(range)])
+          : await Promise.all([
+              Promise.all(wanted.map((path) => content.get(path))),
+              Promise.all(wanted.map((path) => sync.get(path))),
+            ]);
+      const textOf = new Map(texts.flatMap((c) => (c ? [[c.path, c.text]] : [])));
+      const shaOf = new Map(entries.flatMap((e) => (e ? [[e.path, e.local_sha]] : [])));
+      return wanted.flatMap((path) => {
+        const text = textOf.get(path);
+        const sha = shaOf.get(path) ?? null;
+        return text === undefined || sha === null ? [] : [{ path, sha, text }];
+      });
+    });
   }
 
   async paths(): Promise<string[]> {

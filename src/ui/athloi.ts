@@ -4,15 +4,23 @@ import type {
   Id,
   IsoDate,
   Meet,
+  PerformedSet,
   PersonalRecord,
   Session,
 } from '../model';
-import { MONTH_NAMES } from '../metrics/dates';
-import { e1rmSeries, type E1rmPoint, type SetE1rmPoint, type StrengthRange } from '../metrics/e1rm';
+import { addDays, MONTH_NAMES } from '../metrics/dates';
+import {
+  e1rmSeries,
+  setE1rm,
+  type E1rmPoint,
+  type SetE1rmPoint,
+  type StrengthRange,
+} from '../metrics/e1rm';
 import { isRecentRecord, recordAt } from '../metrics/records';
 import { CONFIG, MUSCLE_PRESET_NAMES, RECORD_MAX_REPS } from '../metrics/definitions';
 import type { MuscleSet, MuscleVolume, VolumeWindow } from '../metrics/weekly';
 import { weekdayShort } from './format';
+import { exerciseSets } from './history-view';
 import { bestOfExercise, meetDays, type MeetLift } from './meets';
 import { formatSet } from './session';
 
@@ -63,14 +71,14 @@ export const VOLUME_WINDOWS: { value: VolumeWindow; label: string }[] = [
 
 /**
  * The window the body view opens on: this week, unless nothing has been
- * trained yet this week (a Monday morning), when a bare statue would say less
+ * trained yet this week (a Monday morning), when a bare figure would say less
  * than the last four weeks do.
  */
 export function openingWindow(thisWeek: readonly MuscleVolume[]): VolumeWindow {
   return thisWeek.some((v) => v.sets > 0) ? 'this_week' : 'last_4_weeks';
 }
 
-/** The statue's shades: one muscle id to its level. */
+/** The athlete's shades: one muscle id to its level. */
 export function levelsOf(volume: readonly MuscleVolume[]): Map<string, number> {
   return new Map(volume.map((v) => [v.muscle.id, v.level]));
 }
@@ -85,30 +93,38 @@ const COUNTING_LABELS: Record<string, string> = {
   '1:1': '1:1',
 };
 
+/** What a set counts for in the muscles it only assists, under each preset. */
+export function assistPhrase(counting: string): string {
+  const aux = CONFIG.muscleWeightPresets[counting]?.aux ?? 0;
+  return aux === 0 ? 'not at all' : aux === 1 ? 'a full set' : 'half a set';
+}
+
 /** The counting presets the Body view offers: every preset in `definitions.json`, in its order. */
 export const COUNTING_OPTIONS: { value: string; label: string }[] = MUSCLE_PRESET_NAMES.map(
   (value) => ({ value, label: COUNTING_LABELS[value] ?? value }),
 );
 
-/** How the caption says a preset counts the muscles an exercise only assists. */
-function countingPhrase(counting: string): string {
-  const aux = CONFIG.muscleWeightPresets[counting]?.aux ?? 0;
-  if (aux === 0) return 'only the muscles a lift is for count';
-  return aux === 1 ? 'auxiliary muscles count in full' : 'auxiliary muscles count half';
-}
+const WINDOW_WEEKS: Record<VolumeWindow, number> = { this_week: 1, last_4_weeks: 4 };
 
 /**
- * Under the figures. Over four weeks the shade is the weekly average, which
- * the caption says, because the list's numbers are the window's whole total.
+ * A muscle's sets a week, which is what the shades and the list both mean: over
+ * four weeks the window's total is averaged. One decimal, as an average needs.
  */
+export function weeklySets(sets: number, window: VolumeWindow): string {
+  return String(Math.round((sets / WINDOW_WEEKS[window]) * 10) / 10);
+}
+
+/** Under the figures: what the shades and the numbers count. */
 export function legendCaption(
   window: VolumeWindow,
   counting: string = CONFIG.activeMuscleWeights,
 ): string {
-  return window === 'this_week'
-    ? `working sets this week, ${countingPhrase(counting)}`
-    : // The no-break space keeps "4 weeks" whole when the caption wraps.
-      `working sets a week, averaged over 4\u00a0weeks, ${countingPhrase(counting)}`;
+  const aux = CONFIG.muscleWeightPresets[counting]?.aux ?? 0;
+  const assist =
+    aux === 0
+      ? 'Muscles a lift only assists do not count.'
+      : `For a muscle a lift only assists, a set counts as ${assistPhrase(counting)}.`;
+  return `${window === 'this_week' ? 'Working sets this week.' : 'Working sets a week, on average.'} ${assist}`;
 }
 
 export interface MuscleSessionRow {
@@ -168,11 +184,12 @@ export function muscleRowText(row: MuscleSessionRow): string {
 
 // --- Strength ------------------------------------------------------------------------
 
-export const STRENGTH_RANGES: { value: StrengthRange; label: string }[] = [
-  { value: '3M', label: '3M' },
-  { value: '6M', label: '6M' },
-  { value: '1Y', label: '1Y' },
-  { value: 'all', label: 'All' },
+/** `label` fits a quarter of a phone's width; `name` is the period in full. */
+export const STRENGTH_RANGES: { value: StrengthRange; label: string; name: string }[] = [
+  { value: '3M', label: '3M', name: '3 months' },
+  { value: '6M', label: '6M', name: '6 months' },
+  { value: '1Y', label: '1Y', name: '1 year' },
+  { value: 'all', label: 'All', name: 'all time' },
 ];
 
 /** The weigh-in in force on a date: the latest on or before it, else the earliest on record. */
@@ -199,10 +216,14 @@ const LIFT_LABELS: Record<string, string> = {
   conventional_deadlift: 'Conv.',
 };
 
+const TAB_LABELS: Record<string, string> = { conventional_deadlift: 'Conventional' };
+
 export interface LiftTab {
   exercise: Exercise;
-  /** "Squat", "Conv.". */
+  /** "Squat", "Conv.": the head of a narrow column. */
   label: string;
+  /** "Squat", "Conventional": the same where there is room. */
+  tab: string;
   /** The newest day with data to show, or null when the tab would be empty. */
   last: IsoDate | null;
 }
@@ -218,7 +239,14 @@ export function liftTabs(
   return CONFIG.recordExercises.flatMap((id) => {
     const exercise = library.find((e) => e.id === id);
     return exercise
-      ? [{ exercise, label: LIFT_LABELS[id] ?? exercise.name, last: lastOf(exercise) }]
+      ? [
+          {
+            exercise,
+            label: LIFT_LABELS[id] ?? exercise.name,
+            tab: TAB_LABELS[id] ?? LIFT_LABELS[id] ?? exercise.name,
+            last: lastOf(exercise),
+          },
+        ]
       : [];
   });
 }
@@ -280,39 +308,41 @@ export function headlineOf(points: readonly E1rmPoint[], today: IsoDate): Headli
   return { value, change: `${amount} ${since}` };
 }
 
-export interface HoverText {
-  /** "160 kg". */
-  value: string;
-  /** "12 Aug · 140 × 5 @ 8.5". */
-  detail: string;
-  /** The set alone, "140 × 5 @ 8.5"; null when it is no longer in the log. */
-  set: string | null;
-  /** A single is the weight lifted; the rest are estimates of a single. */
-  kind: 'Single' | 'Estimate';
-}
-
-/**
- * What the tooltip and the table say of a set's point: its figure (a single's
- * weight as plated, an estimate in whole kilograms), its date and the set behind it.
- */
-export function pointText(
-  point: SetE1rmPoint,
-  sessions: readonly Session[],
-  exercise: Exercise,
-  today: IsoDate,
-): HoverText {
-  const set = sessions
-    .find((s) => s.id === point.session_id)
+/** The set a point stands for; undefined when it is no longer in the log. */
+function setAt(
+  point: { session_id: Id; exercise_instance_id: Id; set_id: Id },
+  sessions: ReadonlyMap<Id, Session>,
+): PerformedSet | undefined {
+  return sessions
+    .get(point.session_id)
     ?.exercises.find((e) => e.id === point.exercise_instance_id)
     ?.performed.find((p) => p.id === point.set_id);
-  const date = dateInYear(point.date, today);
-  const text = set ? formatSet(set, exercise) : null;
-  const single = point.kind === 'single';
+}
+
+export interface PointText {
+  /** "160", the estimated max in whole kilograms; null when the set is no longer in the log. */
+  value: string | null;
+  /** "140 × 5 @ 8.5"; null when the set is no longer in the log. */
+  set: string | null;
+  /** One rep: on the hill it stands at the weight lifted, not at its estimate. */
+  single: boolean;
+}
+
+/** What the table says of a set. */
+export function pointText(
+  point: SetE1rmPoint,
+  sessions: ReadonlyMap<Id, Session>,
+  exercise: Exercise,
+  bodyweightAt?: (date: IsoDate) => number | null,
+): PointText {
+  const set = setAt(point, sessions);
+  const bodyweight =
+    sessions.get(point.session_id)?.bodyweight_kg ?? bodyweightAt?.(point.date) ?? null;
+  const e1rm = set ? setE1rm(set, exercise, bodyweight) : null;
   return {
-    value: `${single ? formatKg(point.e1rm) : formatE1rm(point.e1rm)} kg`,
-    detail: text ? `${date} · ${text}` : date,
-    set: text,
-    kind: single ? 'Single' : 'Estimate',
+    value: e1rm === null ? null : formatE1rm(e1rm),
+    set: set ? formatSet(set, exercise) : null,
+    single: point.kind === 'single',
   };
 }
 
@@ -357,7 +387,7 @@ export function strengthDays(
 }
 
 export interface DayText {
-  /** "e1RM 172": the day's best. */
+  /** "172": the day's best estimated max. */
   best: string;
   /** The set it came from, "150 × 3 @ 8"; null when that set is no longer in the log. */
   from: string | null;
@@ -373,26 +403,21 @@ export interface DayText {
 export function dayText(
   day: StrengthDay,
   sets: readonly SetE1rmPoint[],
-  sessions: readonly Session[],
+  sessions: ReadonlyMap<Id, Session>,
   exercise: Exercise,
   today: IsoDate,
 ): DayText {
-  const find = (point: { session_id: Id; exercise_instance_id: Id; set_id: Id }) =>
-    sessions
-      .find((s) => s.id === point.session_id)
-      ?.exercises.find((e) => e.id === point.exercise_instance_id)
-      ?.performed.find((p) => p.id === point.set_id);
-  const source = find(day.best);
+  const source = setAt(day.best, sessions);
   const from = source ? formatSet(source, exercise) : null;
   const singles = day.singles.map((i) => {
-    const rpe = find(sets[i])?.rpe ?? null;
+    const rpe = setAt(sets[i], sessions)?.rpe ?? null;
     return `${formatKg(sets[i].e1rm)}${rpe === null ? '' : ` @ ${rpe}`}`;
   });
   const single =
     singles.length === 0
       ? null
       : `${singles.length > 1 ? 'Singles' : 'Single'} ${singles.join(', ')}`;
-  const best = `e1RM ${formatE1rm(day.best.e1rm)}`;
+  const best = formatE1rm(day.best.e1rm);
   const date = dateInYear(day.date, today);
   const count = `${day.sets.length} ${day.sets.length === 1 ? 'set' : 'sets'}`;
   return {
@@ -400,9 +425,58 @@ export function dayText(
     from,
     single,
     date,
-    spoken: [date, from ? `${best} from ${from}` : best, single?.toLowerCase(), count]
+    spoken: [
+      date,
+      `estimated max ${best} kilograms${from ? ` from ${from}` : ''}`,
+      single?.toLowerCase(),
+      count,
+    ]
       .filter(Boolean)
       .join(', '),
+  };
+}
+
+export interface LiftFacts {
+  /** The set with the best estimated max ever, "142.5 × 5 @ 8". */
+  best: { text: string; date: string; sessionId: Id } | null;
+  /** The heaviest single: lifted in a session, or entered by hand. */
+  single: { text: string; date: string; sessionId: Id | null; manual: boolean } | null;
+  /** Working sets a week, over the last four weeks. */
+  weekly: string;
+}
+
+/** The figures under the hill. They are of the whole log, whatever period the hill shows. */
+export function liftFacts(
+  history: readonly E1rmPoint[],
+  book: readonly PersonalRecord[],
+  sessions: ReadonlyMap<Id, Session>,
+  exercise: Exercise,
+  today: IsoDate,
+): LiftFacts {
+  const top = history.reduce<E1rmPoint | null>((b, p) => (b && b.e1rm >= p.e1rm ? b : p), null);
+  const set = top && setAt(top, sessions);
+  const one = recordAt(book, exercise.id, 1);
+  const from = addDays(today, -27);
+  let sets = 0;
+  for (const s of sessions.values()) {
+    if (s.date >= from && s.date <= today) sets += exerciseSets(s, exercise.id);
+  }
+  return {
+    best:
+      top && set
+        ? {
+            text: formatSet(set, exercise),
+            date: dateInYear(top.date, today),
+            sessionId: top.session_id,
+          }
+        : null,
+    single: one && {
+      text: formatKg(one.weight_kg),
+      date: dateInYear(one.date, today),
+      sessionId: one.source === 'session' ? one.session_id : null,
+      manual: one.source === 'manual',
+    },
+    weekly: weeklySets(sets, 'last_4_weeks'),
   };
 }
 
@@ -429,7 +503,7 @@ export function sparseNote(
   if (inView > 1) return null;
   return more
     ? { text: 'One session in this range.', widen: true }
-    : { text: 'One session so far. The hill needs a few to draw.', widen: false };
+    : { text: 'One session so far. The hill needs a few to climb.', widen: false };
 }
 
 // --- Labours -------------------------------------------------------------------------

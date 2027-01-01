@@ -25,7 +25,12 @@ class Update {
       onNeedRefresh: () => (this.waiting = true),
       // Without this the library reloads every tab on takeover, a session's included.
       onNeedReload: () => {
-        if (onTakeover({ tapped: this.#tapped, inSession: inSession() }) === 'reload') {
+        const gate = {
+          tapped: this.#tapped,
+          inSession: inSession(),
+          hidden: document.visibilityState === 'hidden',
+        };
+        if (onTakeover(gate) === 'reload') {
           location.reload();
         } else {
           // Offered again once the session ends, as any update is.
@@ -33,9 +38,18 @@ class Update {
           this.waiting = true;
         }
       },
-      // A phone app can stay open for days: look for a new version now and then.
+      // A phone app can stay open for days, asleep for most of them: timers stop with it,
+      // so it looks for a new version as it comes back on screen.
       onRegisteredSW: (_url, registration) => {
-        if (registration) setInterval(() => void registration.update(), CHECK_EVERY_MS);
+        if (!registration) return;
+        let looked = Date.now();
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState !== 'visible') return;
+          if (Date.now() - looked < CHECK_EVERY_MS) return;
+          looked = Date.now();
+          // Offline, or GitHub unreachable: the next time will do.
+          registration.update().catch(() => {});
+        });
       },
     });
   };

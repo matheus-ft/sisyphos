@@ -199,8 +199,8 @@ describe('the faint figures of an empty row', () => {
     const s = set({ prescribed_id: p.id });
     expect(rowTargets(instance([s], [p]), s, ctx(), false)).toEqual({
       amount: '100',
-      reps: '3-5',
-      rpe: '7-8',
+      reps: '3–5',
+      rpe: '7–8',
     });
   });
 

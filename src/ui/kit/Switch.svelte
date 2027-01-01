@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
-   * An on/off setting, 52 × 32. Off is a sunken track; on is the figure
-   * colour, the one inversion, as for anything selected.
+   * An on/off setting: the phone's own switch where the browser draws one
+   * (Safari's `switch` attribute, which also gives the phone's own tap under
+   * the thumb), and one like it elsewhere.
    */
   interface Props {
     checked: boolean;
@@ -13,62 +14,61 @@
     disabled?: boolean;
   }
   let { checked, onchange, label, labelledby, disabled = false }: Props = $props();
+
+  const native = typeof HTMLInputElement !== 'undefined' && 'switch' in HTMLInputElement.prototype;
 </script>
 
-<button
-  class="toggle"
+<input
+  type="checkbox"
+  {...{ switch: true }}
   role="switch"
-  aria-checked={checked}
+  class:drawn={!native}
+  {checked}
   aria-label={label}
   aria-labelledby={labelledby}
   {disabled}
-  onclick={() => onchange(!checked)}
-></button>
+  onchange={(e) => onchange(e.currentTarget.checked)}
+/>
 
 <style>
-  /* The button is the 44 hit box; the track and thumb are drawn inside it. */
-  .toggle {
-    position: relative;
+  input {
     flex: none;
-    width: 56px;
-    height: var(--tap);
-    min-height: var(--tap);
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    appearance: auto;
+    accent-color: var(--success);
   }
 
-  .toggle::before {
+  .drawn {
+    position: relative;
+    width: 63px;
+    height: 28px;
+    border-radius: var(--radius-pill);
+    background: var(--fill-strong);
+    appearance: none;
+    transition: background-color var(--dur-fast);
+  }
+  .drawn::before {
     content: '';
     position: absolute;
-    inset: 6px 2px;
-    box-sizing: border-box;
-    border: var(--stroke) solid var(--line-strong);
-    border-radius: 16px;
-    background: var(--sunken);
+    top: 2px;
+    left: 2px;
+    width: 39px;
+    height: 24px;
+    border-radius: var(--radius-pill);
+    background: #ffffff;
+    transition: translate var(--dur-base) var(--ease-spring);
   }
-
-  .toggle::after {
-    content: '';
-    position: absolute;
-    top: 10.5px;
-    left: 6.5px;
-    width: 23px;
-    height: 23px;
-    border-radius: 50%;
-    background: var(--raised);
-    box-shadow: var(--shadow-1);
-    transition: transform var(--dur-fast) var(--ease-out);
+  .drawn:checked {
+    background: var(--success);
   }
-
-  .toggle[aria-checked='true']::before {
-    border-color: var(--figure);
-    background: var(--figure);
+  .drawn:checked::before {
+    translate: 20px;
   }
-
-  .toggle[aria-checked='true']::after {
-    transform: translateX(20px);
-    background: var(--on-figure);
-  }
-
-  .toggle:disabled {
-    opacity: 0.5;
+  .drawn:disabled {
+    opacity: 0.4;
   }
 </style>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusSnapshot } from '../src/storage/status';
 import { newSession } from '../src/ui/session';
-import { bannerOf, liveSession } from '../src/ui/status';
+import { bannerOf, liveSession, statusLine, syncState } from '../src/ui/status';
 
 const snapshot = (over: Partial<StatusSnapshot>): StatusSnapshot => ({
   status: 'idle',
@@ -48,16 +48,16 @@ describe('the banner on every screen', () => {
     expect(bannerOf(snapshot({ exposure: atRisk }), true)).toBeNull();
   });
 
-  it('says why sync stopped, and leads to the sync page to fix it', () => {
+  it('says that sync stopped, and leads to the sync page, which says why', () => {
     expect(
       bannerOf(snapshot({ status: 'needs_token', message: 'Paste a new token.' }), false),
-    ).toEqual({ kind: 'info', text: 'Paste a new token.', action: { label: 'Fix', to: 'sync' } });
+    ).toEqual({ kind: 'info', text: 'Sync has stopped', action: { label: 'Fix', to: 'sync' } });
   });
 
   it('says that sets still save while offline', () => {
     expect(bannerOf(snapshot({ status: 'retrying' }), false)).toEqual({
       kind: 'offline',
-      text: 'Offline. Sets save here and sync later.',
+      text: 'Offline, saving on this phone',
       action: null,
     });
   });
@@ -65,13 +65,79 @@ describe('the banner on every screen', () => {
   it('warns of work only on this phone for too long', () => {
     expect(bannerOf(snapshot({ exposure: atRisk }), false)).toEqual({
       kind: 'info',
-      text: '3 changes are only on this phone.',
+      text: '3 changes not synced',
       action: { label: 'Sync', to: 'sync' },
     });
   });
 
   it('leaves a device never set up to say so in Agora', () => {
     expect(bannerOf(snapshot({ status: 'not_set_up', exposure: atRisk }), false)).toBeNull();
+  });
+});
+
+describe('the line that says where the log is', () => {
+  it('is one sentence, with the conflicts kept added to it', () => {
+    expect(statusLine(snapshot({}), false)).toEqual({ text: 'Synced', alarm: false });
+    expect(statusLine(snapshot({ conflicts: 1 }), false).text).toBe(
+      'Synced, 1 conflict kept, none lost',
+    );
+    expect(statusLine(snapshot({ exposure: atRisk, conflicts: 2 }), false).text).toBe(
+      '3 changes are only on this phone, 2 conflicts kept, none lost',
+    );
+  });
+
+  it('never joins with a middle dot', () => {
+    for (const over of [
+      { status: 'not_set_up' },
+      { status: 'offline', nextRetryAt: new Date() },
+      { status: 'idle', conflicts: 1 },
+    ] as Partial<StatusSnapshot>[]) {
+      for (const inSession of [true, false]) {
+        expect(statusLine(snapshot(over), inSession).text).not.toContain('·');
+      }
+    }
+  });
+
+  it('is calm in a session, whose sync waits for its end', () => {
+    expect(statusLine(snapshot({ exposure: atRisk }), true)).toEqual({
+      text: 'Saved on this phone, syncs when you finish',
+      alarm: false,
+    });
+  });
+});
+
+describe('the state the sync page opens with', () => {
+  it('says that nothing is only on this phone', () => {
+    expect(syncState(snapshot({}), false)).toEqual({
+      title: 'Everything is synced',
+      detail: 'Nothing is only on this phone.',
+      tone: 'safe',
+    });
+  });
+
+  it('counts what is, and says when it goes', () => {
+    const one = { ...atRisk, level: 'pending' as const, unsyncedDocuments: 1 };
+    expect(syncState(snapshot({ exposure: one }), false).title).toBe(
+      '1 change is only on this phone',
+    );
+    expect(syncState(snapshot({ exposure: one }), true)).toMatchObject({ tone: 'waiting' });
+    expect(syncState(snapshot({ exposure: atRisk }), false)).toMatchObject({
+      title: '3 changes are only on this phone',
+      tone: 'alarm',
+    });
+  });
+
+  it('gives the reason when sync has stopped, and never says synced', () => {
+    const stopped = syncState(
+      snapshot({ status: 'needs_token', message: 'Paste a new token.' }),
+      false,
+    );
+    expect(stopped.tone).toBe('alarm');
+    expect(stopped.detail).toBe('Paste a new token. Nothing is only on this phone.');
+  });
+
+  it('calls a phone with no sync the only copy, whatever the counts say', () => {
+    expect(syncState(snapshot({ status: 'not_set_up' }), false).detail).toContain('only copy');
   });
 });
 

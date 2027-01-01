@@ -2,13 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { Exercise, ExerciseInstance, PerformedSet, Session } from '../src/model';
 import { REST_BY_TIER } from '../src/ui/rest';
 import {
-  applySuggestion,
   climb,
-  restContext,
   restFresh,
   restNextSet,
   restKey,
-  restNext,
   restReadout,
   restStarted,
   restoreSet,
@@ -17,12 +14,10 @@ import {
   savedToast,
   sessionsBefore,
   startsRest,
-  suggestionShows,
+  setsLeft,
+  suggestToAll,
   targetOf,
-  parseUnits,
-  serializeUnits,
   undoSet,
-  unitsKey,
   weighInOffer,
 } from '../src/ui/session/flow';
 
@@ -201,54 +196,10 @@ describe('the rest a set starts', () => {
     expect(restKey('2026-10-05-abcd')).toBe('sisyphos.rest.2026-10-05-abcd');
   });
 
-  it('says how far the exercise has got, not counting skipped sets', () => {
-    const i = instance([done(90, 5, 8), done(90, 5, 8), set(), set({ state: 'skipped' })]);
-    expect(restContext(i, 'Bench Press')).toBe('Bench Press · set 2 of 3 done');
-  });
-
   it('counts down, then up, from the absolute start', () => {
     expect(restReadout(0, 180, 107_000)).toMatchObject({ text: '1:13', of: '3:00', over: false });
     expect(restReadout(0, 180, 192_000)).toMatchObject({ text: '+0:12', over: true, fraction: 1 });
     expect(restReadout(0, 180, 90_000).fraction).toBe(0.5);
-  });
-});
-
-describe("the takeover's next set", () => {
-  const ctx = { date: '2026-10-05', oneRms: [], unit: 'kg' as const, step: 2.5 };
-
-  it('splits the line into the label, the figures and the exercise', () => {
-    const p = {
-      id: 'p',
-      reps: [5, 5] as [number, number],
-      rpe: [8, 8] as [number, number],
-      load: {
-        kind: 'weight' as const,
-        weight: { mode: 'absolute' as const, kg: [92.5, 92.5] as [number, number] },
-      },
-      is_warmup: false,
-      notes: null,
-    };
-    const s = set({ prescribed_id: 'p' });
-    const i = instance([done(90, 5, 8), s], { prescribed: [p] });
-    expect(restNext({ instance: i, set: s, number: 2, warmup: false }, bench, ctx)).toEqual({
-      label: 'Set 2',
-      figures: '92.5 × 5 @ 8',
-      exercise: 'Bench Press',
-    });
-  });
-
-  it('is nothing when no set is left', () => {
-    expect(restNext(null, bench, ctx)).toBeNull();
-  });
-
-  it('copes with an exercise the library lacks', () => {
-    const s = set({ load: kg(80), reps: 5 });
-    const i = instance([s], { exercise_id: 'mystery' });
-    expect(restNext({ instance: i, set: s, number: 1, warmup: false }, undefined, ctx)).toEqual({
-      label: 'Set 1',
-      figures: '80 × 5',
-      exercise: 'mystery',
-    });
   });
 });
 
@@ -267,31 +218,6 @@ describe("the boulder's readout", () => {
   it('is at the top once the session is finished', () => {
     const i = instance([done(90, 5, 8)]);
     expect(climb(session([i], { ended_at: '2026-10-05T18:00:00Z' }), []).fraction).toBe(1);
-  });
-});
-
-describe('the suggested weight', () => {
-  const suggestion = { load: 92.5, unit: 'kg' as const, delta: 2.5, reason: '+2.5: x' };
-
-  it('shows while a pending working set does not hold it', () => {
-    expect(suggestionShows(instance([set()]), suggestion)).toBe(true);
-    expect(suggestionShows(instance([set({ load: kg(92.5) })]), suggestion)).toBe(false);
-    expect(suggestionShows(instance([done(90, 5, 8)]), suggestion)).toBe(false);
-    expect(suggestionShows(instance([set()]), null)).toBe(false);
-  });
-
-  it('fills the pending working sets only, leaving reps, RPE and done sets', () => {
-    const w = set({ is_warmup: true, load: kg(40), reps: 8 });
-    const d = done(90, 5, 8);
-    const a = set({ reps: 5 });
-    const b = set({ load: kg(90), reps: 5 });
-    const i = instance([w, d, a, b]);
-    const next = applySuggestion(session([i]), i.id, suggestion);
-    const got = next.exercises[0].performed;
-    expect(got[0]).toEqual(w);
-    expect(got[1]).toEqual(d);
-    expect(got[2]).toMatchObject({ load: kg(92.5), reps: 5, rpe: null, state: 'pending' });
-    expect(got[3]).toMatchObject({ load: kg(92.5), reps: 5, state: 'pending' });
   });
 });
 
@@ -361,20 +287,63 @@ describe('what came before a session', () => {
   });
 });
 
-describe('units picked for the session', () => {
-  it('are kept per session and read back as written', () => {
-    expect(unitsKey('2026-10-05-abcd')).toBe('sisyphos.units.2026-10-05-abcd');
-    const units = new Map([
-      ['bench', 'lb' as const],
-      ['leg_press', 'pins' as const],
+describe('the suggested weight for every set left', () => {
+  const s = { load: 135, unit: 'kg' as const, delta: 2.5, reason: '' };
+
+  it('goes on the working sets still to do and finishes none of them', () => {
+    const felt = set({ reps: 5, rpe: 8 });
+    const e = instance([
+      set({ is_warmup: true }),
+      done(130, 5, 8),
+      felt,
+      set({ load: kg(120), reps: 3 }),
+      set({ state: 'skipped' }),
     ]);
-    expect(parseUnits(serializeUnits(units))).toEqual(units);
+    const [after] = suggestToAll(session([e]), e.id, felt, s).exercises;
+    expect(after.performed.map((p) => (p.load?.kind === 'weight' ? p.load.value : null))).toEqual([
+      null,
+      130,
+      135,
+      135,
+      null,
+    ]);
+    expect(after.performed.map((p) => p.state)).toEqual([
+      'pending',
+      'done',
+      'pending',
+      'pending',
+      'skipped',
+    ]);
+    expect(after.performed.map((p) => p.reps)).toEqual([null, 5, 5, 3, null]);
   });
 
-  it('read junk, and anything that is not a unit, as none', () => {
-    expect(parseUnits(null).size).toBe(0);
-    expect(parseUnits('not json').size).toBe(0);
-    expect(parseUnits('["kg"]').size).toBe(0);
-    expect(parseUnits('{"bench":"stone","squat":"kg"}')).toEqual(new Map([['squat', 'kg']]));
+  it('leaves the back-offs of a top set at the weight their own plan gives', () => {
+    const asked = (id: string, rpe: number, weight: object) => ({
+      id,
+      reps: [3, 3],
+      rpe: [rpe, rpe],
+      load: { kind: 'weight', weight },
+      is_warmup: false,
+      notes: null,
+    });
+    const backoff = { mode: 'pct_1rm', pct: [0.8, 0.8], lift: 'bench' };
+    const prescribed = [
+      asked('p1', 8.5, { mode: 'rpe_driven' }),
+      asked('p2', 7.5, backoff),
+      asked('p3', 7.5, backoff),
+    ] as unknown as ExerciseInstance['prescribed'];
+    const sets = prescribed.map((p) => set({ prescribed_id: p.id }));
+    const e = instance(sets, { prescribed });
+    expect(setsLeft(e, sets[0])).toEqual([sets[0]]);
+    expect(setsLeft(e, sets[1])).toEqual([sets[1], sets[2]]);
+    const [after] = suggestToAll(session([e]), e.id, sets[0], s).exercises;
+    expect(after.performed.map((p) => p.load)).toEqual([kg(135), null, null]);
+  });
+
+  it('leaves other exercises alone', () => {
+    const [a, b] = [instance([set()]), instance([set()])];
+    const now = session([a, b]);
+    expect(suggestToAll(now, a.id, a.performed[0], s).exercises[1]).toEqual(b);
+    expect(suggestToAll(now, 'gone', a.performed[0], s)).toBe(now);
   });
 });

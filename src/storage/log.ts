@@ -27,7 +27,6 @@ import {
   type RecordOf,
   type TableSchema,
 } from './formats';
-import { blobSha } from './hash';
 import { newMeetId, newSessionId, newTemplateId } from './ids';
 import {
   classify,
@@ -46,6 +45,13 @@ import type { Exclusive, LocalStore, StoreOp, StoreReader, SyncEntry } from './s
  * disk when the promise resolves, and nothing is held in memory. Records
  * are serialised with formats.ts into the file content the store keeps; reads
  * parse it back, cached by content sha.
+ *
+ * What a read returns is the cached record itself, not a copy: copying every
+ * session on every read cost more than reading them. So a record is never
+ * changed in place, only replaced (`{ ...session, notes }`), and one that has
+ * not changed is the same object from one read to the next. Arrays are the
+ * caller's own, to sort or add to. In development and in tests the records are
+ * frozen, so that changing one throws rather than changing it for every reader.
  */
 
 export interface LogOptions {
@@ -61,14 +67,29 @@ export type LibraryConflictChoice = 'use_shipped' | 'keep_mine';
 
 const ADDITIONS = TABLES.additions;
 
+/** A file as parsed, with the blob sha of the content it was parsed from. */
+interface Parsed {
+  sha: string;
+  value: unknown;
+}
+
+/** Files being read, by path. A path whose file has gone since is not in it. */
+type Batch = Promise<Map<string, Parsed>>;
+
 export class Log {
   /**
-   * Parsed files by path, with the blob sha of the content they were parsed
-   * from. A file is parsed again only once its content has changed, so listing
-   * a thousand sessions costs one read of the sync entries, not a thousand
-   * parses. Only reads use it: every write reads the file afresh in the queue.
+   * Parsed files by path. A file is parsed again only once its content has
+   * changed, so listing a thousand sessions costs one read of the sync entries,
+   * not a thousand parses. Only reads use it: every write reads the file afresh
+   * in the queue.
    */
-  private readonly parsed = new Map<string, { sha: string; value: unknown }>();
+  private readonly parsed = new Map<string, Parsed>();
+  /**
+   * The reads under way, by path, with the sha the file had when each was asked
+   * for. Launch lists the sessions twice at once (the app loading, the scheduler
+   * looking for one in progress), and the second waits for the first's read.
+   */
+  private readonly reading = new Map<string, { sha: string; batch: Batch }>();
   private readonly shipped: Map<string, Exercise>;
 
   constructor(
@@ -81,8 +102,7 @@ export class Log {
   // --- reads ----------------------------------------------------------------------
 
   async getSession(id: Id): Promise<Session | null> {
-    const path = sessionPath(id);
-    return this.read(path, await this.store.entry(path), parseSession);
+    return this.readOne(sessionPath(id), parseSession);
   }
 
   /** Inclusive date range, ordered by date then `started_at`. */
@@ -112,10 +132,10 @@ export class Log {
   /** Every row of a table, in the file's order (sorted by key). A missing file is an empty table. */
   async getRows<K extends TableKind>(kind: K): Promise<RecordOf<K>[]> {
     const schema = TABLES[kind] as unknown as TableSchema<RecordOf<K>>;
-    const rows = await this.read(schema.path, await this.store.entry(schema.path), (text) =>
+    const rows = await this.readOne(schema.path, (text) =>
       tableRows(schema, text).map((row) => schema.fromRow(row)),
     );
-    return rows ?? [];
+    return rows === null ? [] : [...rows];
   }
 
   /** Every unresolved sync conflict, ordered by id: oldest first. */
@@ -366,23 +386,11 @@ export class Log {
     return held;
   }
 
-  /** A file's parsed content, from the cache while its sha is unchanged. A copy, so callers may edit it. */
-  private async read<T>(
-    path: string,
-    entry: SyncEntry | null,
-    parse: (text: string) => T,
-  ): Promise<T | null> {
-    if (entry?.local_sha == null) return null;
-    const cached = this.parsed.get(path);
-    if (cached?.sha === entry.local_sha) return structuredClone(cached.value as T);
-
-    const text = await this.store.content(path);
-    if (text === null) return null;
-    const value = parse(text);
-    // Filed under the sha of what was actually read, which a write made since
-    // the entry was read may have changed.
-    this.parsed.set(path, { sha: blobSha(text), value });
-    return structuredClone(value);
+  /** One file, parsed; null when the device does not hold it. */
+  private async readOne<T>(path: string, parse: (text: string) => T): Promise<T | null> {
+    const entry = await this.store.entry(path);
+    const values = await this.read(entry === null ? [] : [entry], parse);
+    return values[0] ?? null;
   }
 
   /** Every file of one kind the device holds, parsed. */
@@ -390,11 +398,101 @@ export class Log {
     kind: 'session' | 'template' | 'meet' | 'conflict',
     parse: (text: string) => T,
   ): Promise<T[]> {
-    const entries = (await this.store.entries()).filter(
-      (e) => e.local_sha !== null && classify(e.path).kind === kind,
+    const entries = await this.store.entries();
+    return this.read(
+      entries.filter((e) => classify(e.path).kind === kind),
+      parse,
     );
-    const values = await Promise.all(entries.map((e) => this.read(e.path, e, parse)));
-    return values.filter((v) => v !== null) as T[];
+  }
+
+  /**
+   * The parsed files of these entries, in their order, in a new array: each from
+   * the cache while its sha is unchanged, the rest read together. An entry with
+   * no content, or whose file has gone since the entry was read, is left out.
+   */
+  private async read<T>(entries: SyncEntry[], parse: (text: string) => T): Promise<T[]> {
+    const found = new Map<string, Parsed>();
+    const cold: string[] = [];
+    const joined: Array<{ path: string; sha: string; batch: Batch }> = [];
+    for (const { path, local_sha: sha } of entries) {
+      if (sha === null) continue;
+      const cached = this.parsed.get(path);
+      const reading = this.reading.get(path);
+      if (cached?.sha === sha) found.set(path, cached);
+      else if (reading?.sha === sha) joined.push({ path, sha, batch: reading.batch });
+      else cold.push(path);
+    }
+
+    // Started before anything is waited for, so a reader coming next can join it.
+    const own = this.fetch(cold, entries, parse);
+    const batches = [...new Set(joined.map(({ batch }) => batch))];
+    // Another reader's failure may be over a file not asked for here: what it
+    // did not bring is read again below, and fails there if it must.
+    const none = new Map<string, Parsed>();
+    const [mine, ...theirs] = await Promise.all([
+      own,
+      ...batches.map((batch) => batch.catch(() => none)),
+    ]);
+    for (const [path, file] of mine) found.set(path, file);
+
+    const missed: string[] = [];
+    for (const { path, sha, batch } of joined) {
+      const file = theirs[batches.indexOf(batch)].get(path);
+      // Only the content this reader's own entry names will do. That read began
+      // earlier, so any other content it brought may be older than the entry,
+      // and returning it would hide a write that had already resolved.
+      if (file?.sha === sha) found.set(path, file);
+      else missed.push(path);
+    }
+    for (const [path, file] of await this.fetch(missed, entries, parse)) found.set(path, file);
+
+    return entries.flatMap(({ path }) => {
+      const file = found.get(path);
+      return file ? [file.value as T] : [];
+    });
+  }
+
+  /** Reads and parses these files in one go, and lets readers that come meanwhile share it. */
+  private fetch<T>(paths: string[], entries: SyncEntry[], parse: (text: string) => T): Batch {
+    if (paths.length === 0) return Promise.resolve(new Map());
+    const batch = this.parseFiles(paths, parse).finally(() => {
+      for (const path of paths) {
+        if (this.reading.get(path)?.batch === batch) this.reading.delete(path);
+      }
+    });
+    const asked = new Set(paths);
+    for (const { path, local_sha: sha } of entries) {
+      if (sha !== null && asked.has(path)) this.reading.set(path, { sha, batch });
+    }
+    return batch;
+  }
+
+  private async parseFiles<T>(paths: string[], parse: (text: string) => T): Batch {
+    const files = new Map<string, Parsed>();
+    const failures: unknown[] = [];
+    for (const { path, sha, text } of await this.store.files(paths)) {
+      // Filed under the sha of what was actually read, which a write made since
+      // the entry was read may have changed. Another read may have parsed that
+      // content already, and one content is one object.
+      let file = this.parsed.get(path);
+      if (file?.sha !== sha) {
+        try {
+          const value = parse(text);
+          // Written out here, not kept in a constant, so that a build drops it whole.
+          if (import.meta.env.DEV || import.meta.env.MODE === 'test') deepFreeze(value);
+          file = { sha, value };
+        } catch (error) {
+          // The others are still parsed and kept, so that one file that does not
+          // parse is all the next read has to read again.
+          failures.push(error);
+          continue;
+        }
+        this.parsed.set(path, file);
+      }
+      files.set(path, file);
+    }
+    if (failures.length > 0) throw failures[0];
+    return files;
   }
 
   private async deleteFile(path: string): Promise<void> {
@@ -414,6 +512,12 @@ function pathOf(kind: 'session' | 'template' | 'meet', id: Id): string {
     kind === 'session' ? sessionPath(id) : kind === 'template' ? templatePath(id) : meetPath(id);
   if (classify(path).kind !== kind) throw new Error(`not a ${kind} id: "${id}"`);
   return path;
+}
+
+function deepFreeze(value: unknown): void {
+  if (typeof value !== 'object' || value === null) return;
+  for (const child of Object.values(value)) deepFreeze(child);
+  Object.freeze(value);
 }
 
 function parsedOrNull<T>(text: string | null, parse: (text: string) => T): T | null {

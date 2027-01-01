@@ -13,6 +13,7 @@ import type {
 } from '../model';
 import { adjustRest, REST_STEP_S, restTargetS } from './rest';
 import { measureOf, move, parseNumber, parseRpe, parseSeconds, restSeconds } from './session';
+import { backInPlace, inOrder, same } from './session/undo';
 import { oneRmInForce, resolveLoad } from './suggest';
 
 /**
@@ -37,7 +38,7 @@ export function newTemplate(input: { id: Id; name: string; at: Date }): Template
   };
 }
 
-function emptyTarget(measure: 'weight' | 'time'): Target {
+export function emptyTarget(measure: 'weight' | 'time'): Target {
   const load: LoadPrescription =
     measure === 'time'
       ? { kind: 'time', seconds: [null, null] }
@@ -90,6 +91,123 @@ export function moveTemplateExercise(template: Template, index: number, by: numb
   return { ...template, exercises: move(template.exercises, index, by) };
 }
 
+/**
+ * Takes back one change, the removal of an exercise, a move, or new targets for
+ * one, from a toast that may be tapped after the lifter has done more. `before`
+ * and `after` are the template either side of it; `now` keeps everything else
+ * done since. Null when what it changed was changed again or is gone.
+ */
+export function undoTemplateChange(
+  now: Template,
+  before: Template,
+  after: Template,
+): Template | null {
+  const sameExercise = (a: Entry, b: Entry) => a.exercise_id === b.exercise_id;
+  if (reordered(before.exercises, after.exercises)) {
+    const exercises = moveBack(now.exercises, before.exercises, after.exercises, sameExercise);
+    return exercises && { ...now, exercises };
+  }
+  const at = before.exercises.findIndex((e, i) => !same(e, after.exercises[i]));
+  if (at < 0) return now;
+  const was = before.exercises[at];
+  if (after.exercises.length < before.exercises.length) {
+    return { ...now, exercises: now.exercises.toSpliced(at, 0, was) };
+  }
+  const changed = after.exercises[at];
+  if (reordered(was.prescribed, changed.prescribed)) {
+    const entry = traced(now.exercises, after.exercises, sameExercise).find(
+      (t) => t.id === String(at),
+    )?.items[0];
+    // A target changed since has no name to know it by, only its place among those that were not.
+    const prescribed =
+      entry &&
+      moveBack(entry.prescribed, was.prescribed, changed.prescribed, (_a, _b, near) => near);
+    if (!prescribed) return null;
+    return {
+      ...now,
+      exercises: now.exercises.map((e) => (e === entry ? { ...e, prescribed } : e)),
+    };
+  }
+  const isIt = (e: Entry | undefined) =>
+    e?.exercise_id === changed.exercise_id && same(e.prescribed, changed.prescribed);
+  // An exercise can be in a template twice, so its own place is tried first; elsewhere only while
+  // nothing else could be taken for it.
+  const twin = after.exercises.filter(isIt).length > 1;
+  const place = isIt(now.exercises[at]) ? at : twin ? -1 : now.exercises.findIndex(isIt);
+  if (place < 0) return null;
+  return {
+    ...now,
+    exercises: now.exercises.map((e, i) =>
+      i === place ? { ...e, prescribed: was.prescribed } : e,
+    ),
+  };
+}
+
+type Entry = Template['exercises'][number];
+
+/** Whether two items are one before and after a change to it; `near` when they stand between the same unchanged ones. */
+type Alike<T> = (a: T, b: T, near: boolean) => boolean;
+
+/**
+ * The items of `now` named by their places in `after`. A template's exercises
+ * and targets have no ids, so each is known by being the same, first in order,
+ * then anywhere, and one changed since by `alike`. One added since gets a name
+ * of its own, unless it repeats the one before it: a row given more sets is
+ * still one row.
+ */
+function traced<T>(
+  now: readonly T[],
+  after: readonly T[],
+  alike: Alike<T>,
+): { id: string; items: T[] }[] {
+  const anchors = inOrder(now, after, same);
+  const place = new Map(anchors);
+  const free = new Set(after.keys());
+  for (const [, a] of anchors) free.delete(a);
+  const match = (fits: (n: number, a: number) => boolean) => {
+    for (const n of now.keys()) {
+      const a = place.has(n) ? undefined : [...free].find((a) => fits(n, a));
+      if (a === undefined) continue;
+      place.set(n, a);
+      free.delete(a);
+    }
+  };
+  match((n, a) => same(now[n], after[a]));
+  const near = (n: number, a: number) => anchors.every(([i, j]) => i < n === j < a);
+  const repeats = (n: number) => n > 0 && same(now[n], now[n - 1]);
+  match((n, a) => !repeats(n) && alike(now[n], after[a], near(n, a)));
+  match((n, a) => alike(now[n], after[a], near(n, a)));
+
+  const out: { id: string; items: T[] }[] = [];
+  now.forEach((item, n) => {
+    const a = place.get(n);
+    const last = out.at(-1);
+    if (a === undefined && last && same(last.items[0], item)) last.items.push(item);
+    else out.push({ id: a === undefined ? `new ${n}` : String(a), items: [item] });
+  });
+  return out;
+}
+
+/** Whether `after` is the same items as `before` in another order. */
+function reordered<T>(before: readonly T[], after: readonly T[]): boolean {
+  if (before.length !== after.length || same(before, after)) return false;
+  const was = traced(before, after, () => false);
+  return was.length === after.length && was.every((t) => !t.id.startsWith('new'));
+}
+
+/** `now` with what moved between `before` and `after` moved back; null when that changes nothing. */
+function moveBack<T>(
+  now: readonly T[],
+  before: readonly T[],
+  after: readonly T[],
+  alike: Alike<T>,
+): T[] | null {
+  const was = traced(before, after, () => false);
+  const names = after.map((_, i) => ({ id: String(i) }));
+  const back = backInPlace(traced(now, after, alike), was, names).flatMap((t) => t.items);
+  return same(back, now) ? null : back;
+}
+
 function updateTargets(
   template: Template,
   index: number,
@@ -109,27 +227,6 @@ export function addTarget(template: Template, index: number, measure: 'weight' |
     ...targets,
     targets.at(-1) ?? emptyTarget(measure),
   ]);
-}
-
-export function removeTarget(template: Template, index: number, target: number): Template {
-  return updateTargets(template, index, (targets) => targets.filter((_, i) => i !== target));
-}
-
-/** The target moved `by` places among its exercise's. */
-export function moveTarget(
-  template: Template,
-  index: number,
-  target: number,
-  by: number,
-): Template {
-  return updateTargets(template, index, (targets) => move(targets, target, by));
-}
-
-/** A copy right after the target, so a ramp is built by copying and nudging. */
-export function duplicateTarget(template: Template, index: number, target: number): Template {
-  return updateTargets(template, index, (targets) =>
-    targets.flatMap((t, i) => (i === target ? [t, structuredClone(t)] : [t])),
-  );
 }
 
 export type LoadMode = WeightPrescription['mode'];
@@ -279,17 +376,17 @@ export function liftOf(target: Target): CompetitionLift | null {
 }
 
 export const MODE_LABELS: Record<LoadMode, string> = {
-  absolute: 'kg',
+  absolute: 'Weight',
   pct_1rm: '% of max',
-  rpe_driven: 'RPE',
-  bw_plus: 'BW +',
+  rpe_driven: 'By RPE',
+  bw_plus: 'Bodyweight +',
 };
 
 /**
- * The ways to prescribe a load for this exercise, in the order of the chips.
+ * The ways to prescribe a load for this exercise, in the order they are offered.
  * A percentage needs a lift to be a percentage of; bodyweight work is loaded
  * as bodyweight plus, never as the bar. The mode a target already has is
- * always offered, so a template saved from a session never loses its chip.
+ * always offered, so a template saved from a session never loses its own.
  */
 export function loadModes(exercise: Exercise | undefined, current?: LoadMode): LoadMode[] {
   const modes: LoadMode[] = !exercise
@@ -371,14 +468,208 @@ export function parseRange(
   return n === undefined ? undefined : [n, n];
 }
 
+/** Reps: whole, at least one. */
+export function parseReps(text: string): number | null | undefined {
+  const n = parseNumber(text);
+  if (n === null || n === undefined) return n;
+  return Number.isInteger(n) && n >= 1 ? n : undefined;
+}
+
 /** How each field of a target reads the ends of what is typed. */
 export const READERS = {
-  reps: parseNumber,
+  reps: parseReps,
   rpe: parseRpe,
   kg: parseSigned,
   percent: parsePercent,
   time: parseSeconds,
 } as const;
+
+// --- targets as rows ----------------------------------------------------------------
+
+/** Neighbouring targets that ask the same, shown and edited as one row: "3 sets of 5 @ 8". */
+export interface TargetRow {
+  /** Where its first set is among the exercise's targets. */
+  at: number;
+  sets: number;
+  target: Target;
+}
+
+export function targetRows(prescribed: readonly Target[]): TargetRow[] {
+  const rows: TargetRow[] = [];
+  let last = '';
+  prescribed.forEach((target, at) => {
+    const same = JSON.stringify(target);
+    if (rows.length > 0 && same === last) rows[rows.length - 1].sets += 1;
+    else rows.push({ at, sets: 1, target });
+    last = same;
+  });
+  return rows;
+}
+
+/** The row at `at` asking for something else, or for another number of sets; none removes it. */
+export function setTargetRow(
+  template: Template,
+  index: number,
+  row: Pick<TargetRow, 'at' | 'sets'>,
+  target: Target,
+  sets: number,
+): Template {
+  return updateTargets(template, index, (targets) => [
+    ...targets.slice(0, row.at),
+    ...Array.from({ length: sets }, () => structuredClone(target)),
+    ...targets.slice(row.at + row.sets),
+  ]);
+}
+
+/** The `n`th row moved `by` places among its exercise's rows. */
+export function moveTargetRow(template: Template, index: number, n: number, by: number): Template {
+  return updateTargets(template, index, (targets) =>
+    move(targetRows(targets), n, by).flatMap((row) => targets.slice(row.at, row.at + row.sets)),
+  );
+}
+
+/** The row the sets of the `n`th are in once moved `by` places: beside sets that ask the same, they join them. */
+export function rowAfterMove(prescribed: readonly Target[], n: number, by: number): number {
+  const rows = targetRows(prescribed);
+  const moved = move(rows, n, by);
+  const at = moved.slice(0, moved.indexOf(rows[n])).reduce((sets, row) => sets + row.sets, 0);
+  const after = targetRows(moved.flatMap((r) => prescribed.slice(r.at, r.at + r.sets)));
+  return after.findIndex((row) => at < row.at + row.sets);
+}
+
+/** A row's figures as the card shows them; empty where nothing is asked. */
+export function rowFigures(target: Target): {
+  reps: string;
+  rpe: string;
+  load: string;
+  unit: string;
+} {
+  const { mode, amount } = loadOf(target);
+  const show = mode === 'time' ? formatClock : trimZeros;
+  let load = formatRange(amount, show);
+  if (load && mode === 'pct_1rm') load += '%';
+  if (load && mode === 'bw_plus' && !load.startsWith('-')) load = `+${load}`;
+  return {
+    reps: formatRange(target.reps),
+    rpe: formatRange(target.rpe),
+    load: mode === 'rpe_driven' ? 'By RPE' : load.replaceAll('-', '−'),
+    unit: load && (mode === 'absolute' || mode === 'bw_plus') ? 'kg' : '',
+  };
+}
+
+// --- a target being edited ------------------------------------------------------------
+
+/** One figure, a range or a floor, as it is typed: "3" to "5", or "5" or more. */
+export interface Bounds {
+  from: string;
+  to: string;
+  orMore: boolean;
+}
+
+export type TargetMode = ReturnType<typeof loadOf>['mode'];
+
+/** A row of targets as its editor holds it. Each way of loading keeps its own figure, so trying another loses nothing. */
+export interface TargetDraft {
+  sets: number;
+  mode: TargetMode;
+  amounts: Partial<Record<TargetMode, Bounds>>;
+  reps: Bounds;
+  rpe: Bounds;
+}
+
+const NO_BOUNDS: Bounds = { from: '', to: '', orMore: false };
+
+function boundsOf(interval: Interval | null, show: (n: number) => string = trimZeros): Bounds {
+  if (!interval) return NO_BOUNDS;
+  const [lo, hi] = interval;
+  return {
+    from: lo === null ? '' : show(lo),
+    to: hi === null || hi === lo ? '' : show(hi),
+    orMore: lo !== null && hi === null,
+  };
+}
+
+/** The interval typed: null for nothing, undefined for what is not one. */
+export function readBounds(
+  bounds: Bounds,
+  read: (end: string) => number | null | undefined,
+): Interval | null | undefined {
+  if (bounds.orMore) {
+    const lo = read(bounds.from);
+    return typeof lo === 'number' ? [lo, null] : undefined;
+  }
+  // "3-5" typed whole into the first field is a range too.
+  if (bounds.to.trim() === '') return parseRange(bounds.from, read);
+  const [lo, hi] = [read(bounds.from), read(bounds.to)];
+  if (lo === undefined || typeof hi !== 'number') return undefined;
+  return lo === null ? [null, hi] : [Math.min(lo, hi), Math.max(lo, hi)];
+}
+
+export function draftTarget(target: Target, sets: number, measure: 'weight' | 'time'): TargetDraft {
+  const load = loadOf(target);
+  const mode = measure === 'time' && target.load.kind === 'weight' ? 'time' : load.mode;
+  const amount = mode === load.mode ? load.amount : null;
+  return {
+    sets,
+    mode,
+    amounts: { [mode]: boundsOf(amount, mode === 'time' ? formatClock : trimZeros) },
+    reps: boundsOf(target.reps),
+    rpe: boundsOf(target.rpe),
+  };
+}
+
+/** The same draft with the load prescribed another way, its figure as it was last typed that way. */
+export function withMode(draft: TargetDraft, mode: TargetMode): TargetDraft {
+  return { ...draft, mode, amounts: { [mode]: NO_BOUNDS, ...draft.amounts } };
+}
+
+/** What is wrong with a draft, by field. */
+export type DraftProblems = Partial<Record<'amount' | 'reps' | 'rpe', string>>;
+
+const AMOUNT_READERS = {
+  absolute: { read: READERS.kg, problem: 'Enter kilograms, such as 100.' },
+  bw_plus: { read: READERS.kg, problem: 'Enter kilograms, such as 10.' },
+  pct_1rm: { read: READERS.percent, problem: 'Enter a percentage, such as 80.' },
+  time: { read: READERS.time, problem: 'Enter seconds, or 1:30.' },
+} as const;
+
+/** The target a draft asks for, on top of `was`, or what has to be put right first. */
+export function readDraft(
+  draft: TargetDraft,
+  was: Target,
+  lift: CompetitionLift | null,
+): { target: Target; problems: null } | { target: null; problems: DraftProblems } {
+  const problems: DraftProblems = {};
+  const next: Target = { ...was };
+  const { mode } = draft;
+
+  if (mode === 'time' || mode === 'distance') next.reps = null;
+  else {
+    const reps = readBounds(draft.reps, READERS.reps);
+    if (reps === undefined) problems.reps = 'Enter whole numbers, such as 5.';
+    else next.reps = reps;
+  }
+  const rpe = readBounds(draft.rpe, READERS.rpe);
+  if (rpe === undefined) problems.rpe = 'RPE goes from 1 to 10, in halves.';
+  else next.rpe = rpe;
+
+  if (mode === 'rpe_driven') next.load = { kind: 'weight', weight: { mode } };
+  else if (mode !== 'distance') {
+    const { read, problem } = AMOUNT_READERS[mode];
+    const amount = readBounds(draft.amounts[mode] ?? NO_BOUNDS, read);
+    if (amount === undefined) problems.amount = problem;
+    else if (mode === 'time') next.load = { kind: 'time', seconds: amount ?? OPEN };
+    else {
+      const own = liftOf(was) ?? lift;
+      const from: WeightPrescription = { mode: 'rpe_driven' };
+      const weight = switchMode(from, mode, own ?? undefined);
+      next.load = { kind: 'weight', weight: withAmount(weight, amount) };
+    }
+  }
+  return Object.keys(problems).length > 0
+    ? { target: null, problems }
+    : { target: next, problems: null };
+}
 
 // --- the label and the rest ---------------------------------------------------------
 
@@ -404,6 +695,45 @@ export function parseOrdinal(text: string): number | null | undefined {
   const n = parseNumber(text);
   if (n === null || n === undefined) return n;
   return Number.isInteger(n) && n >= 1 && n <= 99 ? n : undefined;
+}
+
+/** The label's fields as they are typed. */
+export interface LabelDraft {
+  name: string;
+  block: string;
+  week: string;
+  day: string;
+  weekday: string;
+}
+
+export function labelDraft(label: ProgramLabel): LabelDraft {
+  const shown = (n: number | null) => (n === null ? '' : String(n));
+  return {
+    name: label.name ?? '',
+    block: shown(label.block),
+    week: shown(label.week),
+    day: shown(label.day),
+    weekday: weekdayKey(label.weekday) ?? label.weekday ?? '',
+  };
+}
+
+/** The label typed, or which of its numbers are not ones. */
+export function readLabel(draft: LabelDraft): {
+  label: ProgramLabel | null;
+  problems: ('block' | 'week' | 'day')[];
+} {
+  const numbers = {
+    block: parseOrdinal(draft.block),
+    week: parseOrdinal(draft.week),
+    day: parseOrdinal(draft.day),
+  };
+  const { block, week, day } = numbers;
+  if (block === undefined || week === undefined || day === undefined) {
+    const problems = (['block', 'week', 'day'] as const).filter((k) => numbers[k] === undefined);
+    return { label: null, problems };
+  }
+  const name = draft.name.trim() || null;
+  return { label: { name, block, week, day, weekday: draft.weekday || null }, problems: [] };
 }
 
 /**
@@ -455,14 +785,29 @@ export function loadPreview(
   };
 }
 
+/** What a percentage comes to on the plates, "120 kg"; null for any other load, or with no max to take it of. */
+export function percentKilos(
+  target: Target,
+  ctx: { date: IsoDate; oneRms: OneRmEntry[]; step: number },
+): string | null {
+  const preview = loadPreview(target, ctx);
+  return preview?.kind === 'resolved' ? preview.result : null;
+}
+
 // --- a line for a list --------------------------------------------------------------
 
 type Prescribed = Pick<Omit<PrescribedSet, 'id'>, 'reps' | 'load' | 'is_warmup'>;
 
-/** How many working sets there are, and the reps (or time) all of them share; null where they differ or are open. */
-function workSets(prescribed: Prescribed[]): { n: number; each: string | null } {
+/**
+ * "3 × 5", "4 × 3–5", "3 × 0:45", or "3 sets" where the targets differ: one
+ * exercise's working sets, for a card with room for a few words. Empty when
+ * there are none.
+ */
+export function setsSummary(prescribed: Prescribed[]): string {
   const work = prescribed.filter((p) => !p.is_warmup);
-  const each = new Set(
+  const n = work.length;
+  if (n === 0) return '';
+  const texts = new Set(
     work.map((p) =>
       p.load.kind === 'time'
         ? formatRange(p.load.seconds, formatClock)
@@ -471,86 +816,8 @@ function workSets(prescribed: Prescribed[]): { n: number; each: string | null } 
           : '',
     ),
   );
-  const [only] = each;
-  return { n: work.length, each: each.size === 1 && only ? only : null };
-}
-
-/**
- * "3 × 5", "4 × 3–5", "3 × 0:45", or "3 sets" where the targets differ: one
- * exercise's working sets, for a card with room for a few words. Empty when
- * there are none.
- */
-export function setsSummary(prescribed: Prescribed[]): string {
-  const { n, each } = workSets(prescribed);
-  if (n === 0) return '';
+  const [each] = texts.size === 1 ? texts : [''];
   return each ? `${n} × ${each}` : `${n} ${n === 1 ? 'set' : 'sets'}`;
-}
-
-/** "Low-bar squat 3 × 5", "Bench press 4 × 3–5": a plan's exercises with their targets. */
-export function exerciseLines(
-  exercises: { exercise_id: string; prescribed: Prescribed[] }[],
-  names: ReadonlyMap<string, string>,
-): string[] {
-  return exercises.map((e) => {
-    const name = names.get(e.exercise_id) ?? e.exercise_id;
-    const sets = setsSummary(e.prescribed);
-    return sets ? `${name} ${sets}` : name;
-  });
-}
-
-// --- the exercise on one line -------------------------------------------------------
-
-type Planned = Prescribed & Pick<Omit<PrescribedSet, 'id'>, 'rpe'>;
-
-/** The RPE the working sets aim at, as one range from the lowest to the highest: "8", "7–9", "8+". */
-function rpeSpan(prescribed: Planned[]): string {
-  const aims = prescribed
-    .filter((p) => !p.is_warmup && p.rpe && (p.rpe[0] !== null || p.rpe[1] !== null))
-    .map((p) => p.rpe as Interval);
-  if (aims.length === 0) return '';
-  const lows = aims.map((a) => a[0]);
-  const highs = aims.map((a) => a[1]);
-  return formatRange([
-    lows.includes(null) ? null : Math.min(...(lows as number[])),
-    highs.includes(null) ? null : Math.max(...(highs as number[])),
-  ]);
-}
-
-/**
- * An exercise on one line, for the template screen's collapsed card: its name,
- * its working sets, the RPE they aim at and the rest it takes, as in
- * "Bench press · 3×5 @8 · 3:00". What is not planned is left out, except the
- * rest, which is the tier's default until the lifter sets one.
- */
-export function exerciseHeadline(
-  entry: { exercise_id: string; rest_s: number | null; prescribed: Planned[] },
-  exercise: Exercise | undefined,
-): string {
-  const { n, each } = workSets(entry.prescribed);
-  const rpe = rpeSpan(entry.prescribed);
-  const sets = n === 0 ? '' : each ? `${n}×${each}` : `${n} ${n === 1 ? 'set' : 'sets'}`;
-  return [
-    exercise?.name ?? entry.exercise_id,
-    // The RPE belongs to the sets: "3×5 @8".
-    [sets, rpe ? `@${rpe}` : ''].filter(Boolean).join(' '),
-    restShown(exercise, entry.rest_s),
-  ]
-    .filter(Boolean)
-    .join(' · ');
-}
-
-/** Which exercise stays open after one is moved `by` places: the open one is followed, and the one it swaps with is not. */
-export function openAfterMove(open: number | null, index: number, by: number): number | null {
-  if (open === null) return null;
-  if (open === index) return index + by;
-  if (open === index + by) return index;
-  return open;
-}
-
-/** Which exercise stays open after one is removed: none if it was that one, else the same exercise at its new place. */
-export function openAfterRemove(open: number | null, index: number): number | null {
-  if (open === null || open === index) return null;
-  return open > index ? open - 1 : open;
 }
 
 // --- folders ------------------------------------------------------------------------

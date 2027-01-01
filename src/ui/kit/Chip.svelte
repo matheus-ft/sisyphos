@@ -4,8 +4,7 @@
 
   /**
    * A pill: a filter, a choice in a group, a picker that opens a sheet.
-   * Selected (`pressed`) takes the figure colour; the accent never means
-   * selected. With `onclear`, a selected chip carries a × of its own, so the
+   * Selected (`pressed`) it is filled with ink. With `onclear`, a selected chip carries a × of its own, so the
    * chip itself still opens what it picks and the × clears it.
    */
   interface Props {

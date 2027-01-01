@@ -191,6 +191,27 @@ describe('killed at every step of a sync', () => {
     await expectEverything(remote, a, b);
   });
 
+  it('says it took something, even when it then fails to push', async () => {
+    const { remote, a, b } = await diverged();
+    const onTaken = vi.fn();
+    // Before the decision reaches the disk, nothing has changed.
+    a.crashAtApply(1);
+    await expect(a.sync('full', { onTaken })).rejects.toThrow('killed');
+    expect(onTaken).not.toHaveBeenCalled();
+
+    remote.failNext('commit', killed());
+    await expect(a.sync('full', { onTaken })).rejects.toThrow('killed');
+    expect(onTaken).toHaveBeenCalledTimes(1);
+    expect((await a.files()).has(sessionPath(S4.id))).toBe(true);
+
+    // With nothing left to take, pushing alone says nothing.
+    await syncUntilQuiet(a, b);
+    onTaken.mockClear();
+    await a.put(sessionFile(S6));
+    expect(await a.sync('full', { onTaken })).toMatchObject({ pushed: [sessionPath(S6.id)] });
+    expect(onTaken).not.toHaveBeenCalled();
+  });
+
   const RECOVERY: Array<[string, (remote: MemoryRemote, a: Device) => void]> = [
     ['reading the head', (remote) => remote.failNext('head', killed())],
     ['asking whether the commit landed', (remote) => remote.failNext('contains', killed())],

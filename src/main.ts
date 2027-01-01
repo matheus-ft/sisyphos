@@ -2,6 +2,12 @@ import { mount } from 'svelte';
 import './app.css';
 import App from './App.svelte';
 
+// `npm run demo`; any other build leaves it out, its made-up log included.
+if (import.meta.env.MODE === 'demo') {
+  const { prepareDemo } = await import('./demo/start');
+  await prepareDemo();
+}
+
 const app = mount(App, {
   target: document.getElementById('app')!,
 });

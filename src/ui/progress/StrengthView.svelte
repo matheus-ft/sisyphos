@@ -1,245 +1,183 @@
 <script lang="ts">
-  import { e1rmSeries, e1rmSets, rangeStart, type StrengthRange } from '../../metrics/e1rm';
+  import type { Id } from '../../model';
+  import { e1rmSeries, e1rmSets, rangeStart } from '../../metrics/e1rm';
   import { app } from '../app.svelte';
   import {
     bodyweightAtFrom,
-    dayText,
     headlineOf,
-    pointText,
+    liftFacts,
     resolveTab,
     sparseNote,
-    strengthDays,
     strengthTabs,
     STRENGTH_RANGES,
   } from '../athloi';
   import Button from '../kit/Button.svelte';
   import EmptyState from '../kit/EmptyState.svelte';
-  import Laurel from '../kit/Laurel.svelte';
+  import Icon from '../kit/Icon.svelte';
   import LiftTabs from '../kit/LiftTabs.svelte';
   import Segmented from '../kit/Segmented.svelte';
-  import HillChart from './HillChart.svelte';
+  import Sheet from '../kit/Sheet.svelte';
+  import HillCard from './HillCard.svelte';
+  import { place } from './place.svelte';
+  import SetsTable from './SetsTable.svelte';
 
   /**
-   * One of the four record-keeping lifts' best e1RM over time, drawn as the
-   * hill the boulder climbs, with every working set's own figure over it.
+   * One of the lifts that keep a record book: its estimated max over time, drawn
+   * as the hill the boulder climbs, and the figures a lifter asks for by name.
    */
   interface Props {
     today: string;
-    /** The exercise last picked on Progress, kept across views; null for the default. */
+    /** The lift last picked on Progress; null for the default. */
     picked: string | null;
     onpick: (id: string) => void;
   }
   let { today, picked, onpick }: Props = $props();
 
-  let range = $state<StrengthRange>('6M');
   let table = $state(false);
 
+  const sessions = $derived(new Map(app.current.map((s) => [s.id, s])));
   const bodyweightAt = $derived(bodyweightAtFrom(app.bodyweights));
   const tabs = $derived(strengthTabs(app.current, app.library, bodyweightAt));
   const lift = $derived(resolveTab(tabs, picked));
   const history = $derived(lift ? e1rmSeries(app.current, lift.exercise, { bodyweightAt }) : []);
-  const from = $derived(rangeStart(range, today));
+  const from = $derived(rangeStart(place.range, today));
   // Judged over the whole history, so narrowing the range never turns its first day into a record.
   const points = $derived(from ? history.filter((p) => p.date >= from) : history);
   const sets = $derived(lift ? e1rmSets(app.current, lift.exercise, { bodyweightAt, from }) : []);
   const headline = $derived(headlineOf(points, today));
-  const note = $derived(sparseNote(points.length, history.length, range));
-  const texts = $derived(
-    lift ? sets.map((p) => pointText(p, app.current, lift.exercise, today)) : [],
+  const note = $derived(sparseNote(points.length, history.length, place.range));
+  const facts = $derived(
+    lift ? liftFacts(history, app.records, sessions, lift.exercise, today) : null,
   );
-  const days = $derived(strengthDays(points, sets));
-  const dayTexts = $derived(
-    lift ? days.map((d) => dayText(d, sets, app.current, lift.exercise, today)) : [],
-  );
-  const summary = $derived(
-    lift && headline
-      ? `${lift.exercise.name}, e1RM ${headline.value} kilograms${headline.change ? `, ${headline.change}` : ''}. ${points.length} ${points.length === 1 ? 'day' : 'days'}, ${sets.length} ${sets.length === 1 ? 'set' : 'sets'}. Arrow keys move along the days.`
-      : '',
-  );
+  const range = $derived(STRENGTH_RANGES.find((r) => r.value === place.range)!.name);
+
+  function open(id: Id | null): void {
+    const session = id && sessions.get(id);
+    if (session) app.openSession(session);
+  }
 </script>
 
-{#if !lift}
-  <EmptyState title="Not enough sessions yet" line="The hill needs a few sessions to draw." />
-{:else}
+{#snippet period()}
+  <Segmented
+    options={STRENGTH_RANGES}
+    value={place.range}
+    label="Period"
+    full
+    onchange={(next) => (place.range = next)}
+  />
+{/snippet}
+
+{#snippet sparse()}
+  <span class="sparse">{note?.text}</span>
+  {#if note?.widen}
+    <Button variant="link" onclick={() => (place.range = 'all')}>Show all</Button>
+  {/if}
+{/snippet}
+
+{#snippet fact(label: string, line: string | null, value: string, sessionId: Id | null)}
+  {#snippet inner()}
+    <span class="grow">
+      <span class="t">{label}</span>
+      {#if line}<span class="s">{line}</span>{/if}
+    </span>
+    <span class="tabular value">{value}</span>
+  {/snippet}
+  {#if sessionId && sessions.has(sessionId)}
+    <li class="row-link">
+      <button onclick={() => open(sessionId)}
+        >{@render inner()}<span class="chev"><Icon name="chev" size={14} /></span></button
+      >
+    </li>
+  {:else}
+    <li>{@render inner()}</li>
+  {/if}
+{/snippet}
+
+{#if lift}
   <LiftTabs
-    tabs={tabs.map((t) => ({ id: t.exercise.id, label: t.label, name: t.exercise.name }))}
+    tabs={tabs.map((t) => ({ id: t.exercise.id, label: t.tab, name: t.exercise.name }))}
     value={lift.exercise.id}
     onchange={onpick}
     label="Lift"
   >
     {#if history.length === 0}
-      <EmptyState title="Not enough sessions yet" line="The hill needs a few sessions to draw." />
+      <EmptyState
+        title="No hill to climb yet"
+        line="It appears with the first session that has {lift.exercise.name} in it."
+      />
     {:else}
-      <div class="controls">
-        <Segmented
-          options={STRENGTH_RANGES}
-          value={range}
-          label="Range"
-          onchange={(next) => (range = next)}
-        />
-      </div>
+      <HillCard
+        exercise={lift.exercise}
+        {points}
+        {sets}
+        {sessions}
+        {today}
+        value={headline?.value ?? '–'}
+        what="kg estimated max"
+        line={headline?.change ?? null}
+        gain={headline?.change?.startsWith('+')}
+        {period}
+        note={note ? sparse : undefined}
+      />
 
-      {#if headline}
-        <p class="headline">
-          <span class="figure-num stat">{headline.value}</span>
-          <span class="unit">kg e1RM</span>
-          {#if headline.change}<span class="meta">{headline.change}</span>{/if}
-        </p>
-      {/if}
-
-      {#if points.length > 0}
-        <div class="card chart-card">
-          <HillChart {points} {sets} {days} texts={dayTexts} label={summary} to={today} />
-        </div>
-      {/if}
-
-      {#if note}
-        <p class="note meta">
-          {note.text}
-          {#if note.widen}
-            <Button variant="link" onclick={() => (range = 'all')}>Show all</Button>
+      {#if facts}
+        <ul class="group facts">
+          {#if facts.best}
+            {@render fact('Best set', facts.best.date, facts.best.text, facts.best.sessionId)}
           {/if}
-        </p>
+          {#if facts.single}
+            {@render fact(
+              'Heaviest single',
+              `${facts.single.date}${facts.single.manual ? ', entered by hand' : ''}`,
+              facts.single.text,
+              facts.single.sessionId,
+            )}
+          {/if}
+          {@render fact('Working sets a week', 'Over the last 4 weeks', facts.weekly, null)}
+        </ul>
       {/if}
 
-      {#if points.length > 0}
-        <div class="foot">
-          <Button variant="link" aria-expanded={table} onclick={() => (table = !table)}
-            >{table ? 'Hide table' : 'Show as table'}</Button
-          >
-        </div>
-        {#if table}
-          <div class="card tablecard">
-            <table>
-              <caption class="visually-hidden">
-                {lift.exercise.name}, newest day first: the day's best e1RM and the set it came
-                from, then every working set
-              </caption>
-              <thead>
-                <tr
-                  ><th scope="col">Day</th><th scope="col">e1RM</th><th scope="col">Set</th><th
-                    scope="col">Kind</th
-                  ></tr
-                >
-              </thead>
-              {#each [...days].reverse() as d, i (d.date)}
-                {@const day = dayTexts[days.length - 1 - i]}
-                <tbody>
-                  <tr class="day" class:record={d.best.record}>
-                    <th scope="row">{day.date}</th>
-                    <td
-                      >{day.best.replace('e1RM ', '')}{#if d.best.record}<span class="laurel"
-                          ><Laurel size={14} label="record" /></span
-                        >{/if}</td
-                    >
-                    <td>{day.from ?? ''}</td>
-                    <td>{day.single ?? 'Best'}</td>
-                  </tr>
-                  {#each [...d.sets].reverse() as si (sets[si].set_id)}
-                    {@const text = texts[si]}
-                    <tr class="set">
-                      <th scope="row"><span class="visually-hidden">{day.date}, </span>Set</th>
-                      <td>{text.value}</td>
-                      <td>{text.set ?? ''}</td>
-                      <td>{text.kind}</td>
-                    </tr>
-                  {/each}
-                </tbody>
-              {/each}
-            </table>
-          </div>
-        {/if}
+      {#if sets.length > 0}
+        <ul class="group more">
+          <li class="row-link">
+            <button onclick={() => (table = true)}>
+              <span class="grow">Every set</span>
+              <span class="v">{sets.length}</span>
+              <span class="chev"><Icon name="chev" size={14} /></span>
+            </button>
+          </li>
+        </ul>
       {/if}
+
+      <Sheet
+        open={table}
+        onclose={() => (table = false)}
+        label="{lift.exercise.name}, {range}"
+        full
+      >
+        <SetsTable exercise={lift.exercise} {points} {sets} {sessions} {today} {bodyweightAt} />
+      </Sheet>
     {/if}
   </LiftTabs>
 {/if}
 
 <style>
-  .controls {
-    margin: var(--space-3) var(--gutter) 0;
+  .sparse {
+    flex: 1;
   }
-
-  .headline {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-    margin: var(--space-4) var(--gutter) var(--space-2);
+  .facts,
+  .more {
+    margin-top: 14px;
   }
-
-  .stat {
-    font-size: var(--fs-stat);
+  .facts > li,
+  .facts > li > button {
+    min-height: 62px;
   }
-
-  /* Garamond, not the caps face: Cinzel capitals set the 1 of e1RM as an I. */
-  .unit {
-    color: var(--ink-2);
-    font-size: var(--fs-body);
-  }
-
-  .chart-card {
-    margin: 0 12px;
-    padding: var(--space-3) var(--space-2) var(--space-2);
-  }
-
-  .note {
-    margin: var(--space-3) var(--gutter) 0;
-  }
-
-  .foot {
-    display: flex;
-    justify-content: flex-end;
-    margin: var(--space-1) var(--gutter) 0;
-  }
-
-  .tablecard {
-    margin: var(--space-2) 12px 0;
-    padding: 0;
-    overflow-x: auto;
-  }
-
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: var(--fs-meta);
-  }
-
-  th,
-  td {
-    padding: var(--space-2) var(--space-3);
-    text-align: left;
+  .value {
+    font-size: 18px;
     white-space: nowrap;
   }
-
-  thead th {
-    font: var(--fw-strong) var(--fs-label) / 1 var(--font-display);
-    letter-spacing: var(--ls-caps);
-    text-transform: uppercase;
-    color: var(--ink-2);
-  }
-
-  tbody th {
-    font-weight: var(--fw-text);
-  }
-
-  tbody tr.day {
-    border-top: var(--hairline) solid var(--line);
-  }
-
-  tr.set {
-    color: var(--ink-2);
-  }
-
-  tr.set th {
-    padding-left: var(--space-5);
-  }
-
-  tr.record {
-    background: var(--laurel-wash);
-  }
-
-  .laurel {
-    margin-left: var(--space-2);
-    vertical-align: -2px;
+  .chev {
+    display: grid;
   }
 </style>

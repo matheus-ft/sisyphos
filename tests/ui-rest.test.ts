@@ -10,7 +10,7 @@ import {
   adjustRest,
   lastDoneSetId,
   nextPendingSet,
-  nextSetText,
+  nextFigures,
   parseRest,
   restClock,
   restTargetS,
@@ -259,14 +259,14 @@ describe('the next set as the rest screen reads it', () => {
   it('writes the prescription: load, reps and RPE', () => {
     const s = planned();
     const next = nextPendingSet(s, s.exercises[0].performed[0].id)!;
-    expect(nextSetText(next, bench, ctx)).toBe('Bench Press · set 2 · 92.5 × 5 @ 8');
+    expect(nextFigures(next, bench, ctx)).toEqual({ load: '92.5', reps: '5', rpe: '8' });
   });
 
   it('writes what the set already holds in place of the target', () => {
     let s = planned();
     s = log(s, 0, 1, { amount: 95, reps: 4 });
     const next = nextPendingSet(s, s.exercises[0].performed[0].id)!;
-    expect(nextSetText(next, bench, ctx)).toBe('Bench Press · set 2 · 95 × 4 @ 8');
+    expect(nextFigures(next, bench, ctx)).toEqual({ load: '95', reps: '4', rpe: '8' });
   });
 
   it('writes a range of reps as the plan has it', () => {
@@ -280,7 +280,7 @@ describe('the next set as the rest screen reads it', () => {
       ],
     };
     const next = nextPendingSet(s, s.exercises[0].performed[0].id)!;
-    expect(nextSetText(next, bench, ctx)).toBe('Bench Press · set 2 · 92.5 × 3-5 @ 8');
+    expect(nextFigures(next, bench, ctx)).toEqual({ load: '92.5', reps: '3–5', rpe: '8' });
   });
 
   it('resolves a percentage against the max in force', () => {
@@ -309,9 +309,13 @@ describe('the next set as the rest screen reads it', () => {
     const s = fromTemplate(sessionOn(4), t, ids());
     const next = nextPendingSet(s, s.exercises[0].performed[0].id)!;
     const oneRms = [{ date: '2026-09-01', lift: 'squat' as const, weight_kg: 200, note: null }];
-    expect(nextSetText(next, squat, { ...ctx, oneRms })).toBe('Low-Bar Squat · set 2 · 160 × 5');
+    expect(nextFigures(next, squat, { ...ctx, oneRms })).toEqual({
+      load: '160',
+      reps: '5',
+      rpe: '',
+    });
     // No max in force yet: the numbers it can give are the reps.
-    expect(nextSetText(next, squat, ctx)).toBe('Low-Bar Squat · set 2 · 5');
+    expect(nextFigures(next, squat, ctx)).toEqual({ load: '', reps: '5', rpe: '' });
   });
 
   it('falls back to the suggested weight when the plan names none', () => {
@@ -327,10 +331,12 @@ describe('the next set as the rest screen reads it', () => {
     );
     const next = nextPendingSet(cleared, cleared.exercises[0].performed[0].id)!;
     const suggestion = { load: 102.5, unit: 'kg' as const, delta: 2.5, reason: '+2.5: x' };
-    expect(nextSetText(next, bench, { ...ctx, suggestion })).toBe(
-      'Bench Press · set 2 · 102.5 × 5',
-    );
-    expect(nextSetText(next, bench, ctx)).toBe('Bench Press · set 2 · 5');
+    expect(nextFigures(next, bench, { ...ctx, suggestion })).toEqual({
+      load: '102.5',
+      reps: '5',
+      rpe: '',
+    });
+    expect(nextFigures(next, bench, ctx)).toEqual({ load: '', reps: '5', rpe: '' });
   });
 
   it('writes a timed set as its time', () => {
@@ -340,7 +346,7 @@ describe('the next set as the rest screen reads it', () => {
     t = addTarget(t, 0, 'time');
     const s = fromTemplate(sessionOn(4), t, ids());
     const next = nextPendingSet(s, s.exercises[0].performed[0].id)!;
-    expect(nextSetText(next, plank, ctx)).toBe('Plank · set 2 · 1:00');
+    expect(nextFigures(next, plank, ctx)).toEqual({ load: '1:00', reps: '', rpe: '' });
   });
 
   it('writes a warm-up without an RPE, in the unit it was suggested in', () => {
@@ -350,14 +356,16 @@ describe('the next set as the rest screen reads it', () => {
     s = insertWarmups(s, s.exercises[1].id, warmupSets(135, 'lb', 5, newId));
     const next = nextPendingSet(s, s.exercises[0].performed[0].id)!;
     expect(next.warmup).toBe(true);
-    expect(nextSetText(next, bench, { ...ctx, unit: 'lb' })).toBe(
-      'Bench Press · warm-up 1 · 45 lb × 8',
-    );
+    expect(nextFigures(next, bench, { ...ctx, unit: 'lb' })).toEqual({
+      load: '45 lb',
+      reps: '8',
+      rpe: '',
+    });
   });
 
-  it('is just the name and place when nothing is known', () => {
+  it('is empty when nothing is known', () => {
     const s = addExercise(addExercise(sessionOn(4), bench, ids()), squat, ids('y'));
     const next = nextPendingSet(s, s.exercises[0].performed[0].id)!;
-    expect(nextSetText(next, squat, ctx)).toBe('Low-Bar Squat · set 1');
+    expect(nextFigures(next, squat, ctx)).toEqual({ load: '', reps: '', rpe: '' });
   });
 });

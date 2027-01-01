@@ -59,13 +59,25 @@ describe('the records table', () => {
 
   it('shows a logged best, linking to the session that set it', () => {
     const cell = cellAt(tableOf([]), 3, 'low_bar_squat');
-    expect(cell.best).toEqual({ weight: '150', date: '2 Oct', sessionId: logged.id });
+    expect(cell.best).toEqual({
+      weight: '150',
+      rpe: 8,
+      note: null,
+      date: '2 Oct',
+      sessionId: logged.id,
+    });
     expect(cell.hand).toBeNull();
   });
 
   it('shows a hand-entered best with no session, dated with its year when it is not this one', () => {
     const cell = cellAt(tableOf([hand({ date: '2025-03-14' })]), 1, 'low_bar_squat');
-    expect(cell.best).toEqual({ weight: '155', date: '14 Mar 2025', sessionId: null });
+    expect(cell.best).toEqual({
+      weight: '155',
+      rpe: 9.5,
+      note: 'Gym mock meet',
+      date: '14 Mar 2025',
+      sessionId: null,
+    });
     expect(cell.hand).toEqual(hand({ date: '2025-03-14' }));
   });
 
@@ -128,7 +140,7 @@ describe('a cell’s hand-entered value', () => {
     expect(handRecord(manual, 'low_bar_squat', 5)).toBeNull();
   });
 
-  it('opens the form on it, or on today with nothing', () => {
+  it('starts the form on it, or on today with nothing', () => {
     const table = tableOf([hand()]);
     expect(cellForm(cellAt(table, 1, 'low_bar_squat'), today)).toEqual({
       kg: '155',
@@ -139,10 +151,16 @@ describe('a cell’s hand-entered value', () => {
 
   it('says what is wrong with a weight or a date', () => {
     expect(cellProblem({ kg: '155', date: '2026-03-14' }, today)).toBeNull();
-    expect(cellProblem({ kg: '', date: '2026-03-14' }, today)).toMatch(/between 20 and 700/);
-    expect(cellProblem({ kg: '12', date: '2026-03-14' }, today)).toMatch(/between 20 and 700/);
-    expect(cellProblem({ kg: '155', date: '2026-12-01' }, today)).toMatch(/future/);
-    expect(cellProblem({ kg: '155', date: '' }, today)).toMatch(/date/);
+    expect(cellProblem({ kg: '', date: '2026-03-14' }, today)).toMatchObject({
+      field: 'kg',
+      text: expect.stringContaining('between 20 and 700') as string,
+    });
+    expect(cellProblem({ kg: '12', date: '2026-03-14' }, today)).toMatchObject({
+      field: 'kg',
+      text: expect.stringContaining('between 20 and 700') as string,
+    });
+    expect(cellProblem({ kg: '155', date: '2026-12-01' }, today)?.field).toBe('date');
+    expect(cellProblem({ kg: '155', date: '' }, today)?.field).toBe('date');
     expect(cellProblem({ kg: '20', date: today }, today)).toBeNull();
   });
 });
@@ -178,7 +196,7 @@ describe('editing a cell', () => {
     });
   });
 
-  it('clears the hand-entered value, and only that', () => {
+  it('removes the hand-entered value, and only that', () => {
     expect(cellEdit(entered, null)).toEqual({ put: null, drop: hand() });
     expect(cellEdit(blank, null)).toEqual({ put: null, drop: null });
   });

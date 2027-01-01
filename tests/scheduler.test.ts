@@ -221,6 +221,11 @@ function setup(options: { setUp?: boolean; locks?: Locks | null; sync?: Scripted
   const statuses: StatusSnapshot[] = [];
   const announced: ConflictRecord[][] = [];
   const announcedLibrary: LibraryConflict[][] = [];
+  /** What the status said at each call of `onDataChanged`. */
+  const dataChanged: string[] = [];
+  const onDataChanged = vi.fn(() => {
+    dataChanged.push(statuses[statuses.length - 1].status);
+  });
   let remote: Remote | null = options.setUp === false ? null : new MemoryRemote();
   const scheduler = new Scheduler({
     store,
@@ -232,6 +237,7 @@ function setup(options: { setUp?: boolean; locks?: Locks | null; sync?: Scripted
     setTimer: timers.set,
     clearTimer: timers.clear,
     onStatus: (status) => statuses.push(status),
+    onDataChanged,
     onConflicts: (conflicts) => announced.push(conflicts),
     onLibraryConflicts: (conflicts) => announcedLibrary.push(conflicts),
     sync: sync.run,
@@ -245,6 +251,8 @@ function setup(options: { setUp?: boolean; locks?: Locks | null; sync?: Scripted
     statuses,
     announced,
     announcedLibrary,
+    dataChanged,
+    onDataChanged,
     setRemote: (next: Remote | null) => (remote = next),
     /** Puts a session in progress: open, written a minute ago. */
     startSession: () => (log.open = [session(timers, MINUTE)]),
@@ -1339,6 +1347,84 @@ describe('Scheduler: status', () => {
     await h.scheduler.status();
     expect(h.statuses).toHaveLength(2);
     expect(h.last().conflicts).toBe(1);
+  });
+
+  it('does not call onStatus when only the age of the unsynced changes moved', async () => {
+    const h = setup();
+    await h.store.exclusive((s) =>
+      s.apply([{ op: 'content', path: 'lifter/bodyweight.csv', text: 'date,kg\n' }]),
+    );
+    await h.scheduler.status();
+    expect(h.statuses).toHaveLength(1);
+    for (let minute = 1; minute < 60; minute++) {
+      h.timers.now += MINUTE;
+      // Whoever asks still gets the age as it is.
+      expect((await h.scheduler.status()).exposure.oldestUnsyncedMinutes).toBe(minute);
+    }
+    expect(h.statuses).toHaveLength(1);
+
+    // An hour old, it is worth acting on; the message then counts the hours.
+    h.timers.now += MINUTE;
+    await h.scheduler.status();
+    expect(h.last().exposure.level).toBe('at_risk');
+    h.timers.now += 59 * MINUTE;
+    await h.scheduler.status();
+    expect(h.statuses).toHaveLength(2);
+    h.timers.now += MINUTE;
+    await h.scheduler.status();
+    expect(h.statuses).toHaveLength(3);
+    expect(h.last().exposure.message).toContain('2h');
+  });
+
+  it('says once that a sync changed the data, before the status says it ended', async () => {
+    const h = setup();
+    h.sync.then(
+      async () => {
+        // Two rounds of one sync, each taking something.
+        h.sync.deps[0].onTaken!();
+        h.sync.deps[0].onTaken!();
+        return result({ taken: ['a', 'b'] });
+      },
+      result({ pushed: ['c'], committed: 'c1' }),
+      async () => {
+        h.sync.deps[2].onTaken!();
+        throw network();
+      },
+    );
+    await h.scheduler.trigger('manual');
+    expect(h.dataChanged).toEqual(['syncing']);
+    await h.scheduler.trigger('manual');
+    expect(h.dataChanged).toHaveLength(1);
+    // Taken, and then the push failed: the data changed all the same.
+    await h.scheduler.trigger('manual');
+    expect(h.dataChanged).toEqual(['syncing', 'syncing']);
+    expect(h.last().status).toBe('offline');
+  });
+
+  it('says the data changed even when the sync that changed it cannot be settled', async () => {
+    const h = setup();
+    h.sync.then(async () => {
+      h.sync.deps[0].onTaken!();
+      // Arming the retry looks for a session in progress, and cannot read them.
+      vi.spyOn(h.log, 'listOpenSessions').mockRejectedValueOnce(new Error('disk'));
+      throw network();
+    });
+    await h.scheduler.trigger('manual');
+    expect(h.dataChanged).toEqual(['syncing']);
+  });
+
+  it('does not take a listener that throws for a sync that failed', async () => {
+    const h = setup();
+    h.onDataChanged.mockImplementationOnce(() => {
+      throw new Error('screen');
+    });
+    h.sync.then(async () => {
+      h.sync.deps[0].onTaken!();
+      return result({ taken: ['a'] });
+    });
+    await h.scheduler.trigger('manual');
+    expect(h.onDataChanged).toHaveBeenCalledTimes(1);
+    expect(h.last().status).toBe('idle');
   });
 
   it('keeps working after a status could not be read, and does not fail a sync over it', async () => {

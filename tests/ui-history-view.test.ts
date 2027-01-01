@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import type { Exercise, Session } from '../src/model';
-import { recordBook } from '../src/metrics/records';
 import { historyWeeks, monthGrid } from '../src/ui/history';
 import {
   dayAria,
@@ -8,13 +7,16 @@ import {
   e1rmText,
   exerciseHistory,
   exerciseSets,
-  exerciseSummary,
   exercisesInLog,
   filteredLead,
-  matchExercises,
+  liftBests,
+  newestVisits,
+  otherExercises,
   recordMarks,
-  sessionWhen,
+  rowState,
+  rowTime,
   startClock,
+  weekLabel,
   weekSummary,
 } from '../src/ui/history-view';
 import {
@@ -41,25 +43,125 @@ describe('the exercise filter', () => {
   it('offers only exercises that appear in the log, by name', () => {
     expect(exercisesInLog(sessions, library).map((e) => e.id)).toEqual([bench.id, squat.id]);
   });
-
-  it('matches every word of the query, in any case and order', () => {
-    const list = [squat, bench, deadlift];
-    expect(matchExercises(list, 'SQUAT low').map((e) => e.id)).toEqual([squat.id]);
-    expect(matchExercises(list, '  ')).toHaveLength(3);
-    expect(matchExercises(list, 'zzz')).toEqual([]);
-  });
 });
 
 describe('row and week lines', () => {
-  const names = new Map(library.map((e) => [e.id, e.name]));
+  const byLibraryId = new Map(library.map((e) => [e.id, e]));
 
-  it('lists the exercises in order, or says there are none', () => {
+  it('gives the best set of each main lift, from the exercise nearest to it', () => {
+    const paused = byId('paused_squat');
     const s = day('2026-09-29', [
-      [squat, [{ load: 140, reps: 5 }]],
-      [bench, [{ load: 90, reps: 5 }]],
+      [paused, [{ load: 150, reps: 3, rpe: 9 }]],
+      [
+        squat,
+        [
+          { load: 140, reps: 5, rpe: 8 },
+          { load: 130, reps: 5, rpe: 7 },
+        ],
+      ],
+      [bench, [{ load: 90, reps: 5, rpe: 8 }]],
+      [byId('plank'), [{ load: 45 }]],
     ]);
-    expect(exerciseSummary(s, names)).toBe(`${squat.name}, ${bench.name}`);
-    expect(exerciseSummary({ ...s, exercises: [] }, names)).toBe('No exercises');
+    expect(liftBests(s, byLibraryId).map((b) => [b.name, b.text])).toEqual([
+      [squat.name, '140 × 5 @ 8'],
+      ['Bench', '90 × 5 @ 8'],
+    ]);
+  });
+
+  it('speaks of the first exercises when a session has no main lift, and of nothing undone', () => {
+    const plank = byId('plank');
+    expect(liftBests(day('2026-09-29', [[plank, [{ load: 45 }]]]), byLibraryId)).toEqual([
+      { exerciseId: 'plank', name: plank.name, text: '0:45' },
+    ]);
+    expect(liftBests(day('2026-09-29', [[squat, [{}]]]), byLibraryId)).toEqual([]);
+  });
+
+  it('names the exercises its best sets leave out, and all of them on a plan', () => {
+    const others = (s: Session) => otherExercises(s, byLibraryId, liftBests(s, byLibraryId));
+    const [plank, row, curl] = ['plank', 'barbell_row', 'barbell_curl'].map(byId);
+    const did = { load: 60, reps: 8, rpe: 7 };
+    expect(
+      others(
+        day('2026-09-29', [
+          [squat, [did]],
+          [row, [did]],
+          [plank, [{ load: 45 }]],
+        ]),
+      ),
+    ).toBe(`Also ${row.name}, ${plank.name}`);
+    // A second variation of a lift has no best set on the row, so it is named here.
+    const paused = byId('paused_squat');
+    expect(
+      others(
+        day('2026-09-29', [
+          [squat, [did]],
+          [paused, [did]],
+        ]),
+      ),
+    ).toBe(`Also ${paused.name}`);
+    expect(others(day('2026-09-29'))).toBeNull();
+    const plan = day(
+      '2026-09-29',
+      [
+        [squat, [{}]],
+        [row, [{}]],
+      ],
+      { planned: true },
+    );
+    expect(others(plan)).toBe(`${squat.name}, ${row.name}`);
+    // With no main lift the session is called after its first two exercises.
+    const light: Work = [
+      [plank, [{}]],
+      [row, [{}]],
+      [curl, [{}]],
+    ];
+    expect(others(day('2026-09-29', light, { planned: true }))).toBe(`Also ${curl.name}`);
+  });
+
+  it('says how long a session took, and when it began where a day holds several', () => {
+    const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const at = (hour: number): Session => ({
+      ...sessionOf({ date: '2026-09-29', work: squatSet, hour, lastedMin: 54 }),
+      tz: here,
+    });
+    const times = (list: Session[]) =>
+      historyWeeks(list, library).flatMap((w) => w.rows.map(rowTime));
+    expect(times([at(18)])).toEqual(['54 min']);
+    expect(times([at(7), at(18)])).toEqual(['18:00, 54 min', '07:00, 54 min']);
+    expect(times([day('2026-09-29', squatSet, { planned: true })])).toEqual([null]);
+    expect(times([{ ...at(18), time_precision: 'date_only' }])).toEqual([null]);
+  });
+
+  it('keeps the clock of the place a session was lifted in', () => {
+    const at = (tz: string, started_at: string): string | null =>
+      startClock({ ...day('2026-12-30', squatSet), started_at, tz });
+    expect(at('America/Sao_Paulo', '2026-12-30T21:30:00Z')).toBe('18:30');
+    expect(at('Asia/Tokyo', '2026-12-30T21:30:00Z')).toBe('06:30');
+    expect(at('Europe/Lisbon', '2026-12-30T00:05:00Z')).toBe('00:05');
+    expect(at('Nowhere/Known', '2026-12-30T21:30:00Z')).toMatch(/^\d\d:\d\d$/);
+  });
+
+  it('names a week by where it stands, else by its days', () => {
+    const today = '2026-10-07';
+    expect(weekLabel('2026-10-05', today)).toBe('This week');
+    expect(weekLabel('2026-09-28', today)).toBe('Last week');
+    expect(weekLabel('2026-10-12', today)).toBe('Next week');
+    expect(weekLabel('2026-09-21', today)).toBe('21 to 27 September');
+    expect(weekLabel('2026-08-31', today)).toBe('31 Aug to 6 Sep');
+    expect(weekLabel('2025-12-15', today)).toBe('15 to 21 December 2025');
+    expect(weekLabel('2025-12-29', today)).toBe('29 Dec to 4 Jan');
+  });
+
+  it('says what a session still needs said of it', () => {
+    const state = (s: Session) => rowState(historyWeeks([s], library)[0].rows[0]);
+    const ended = sessionOf({ date: '2026-09-29', work: squatSet, lastedMin: 54 });
+    expect(state(ended)).toBeNull();
+    expect(state({ ...ended, ended_at: null })).toBe('Under way');
+    const live = sessionOf({ date: '2026-09-29', work: [[squat, [{}, {}, {}]]] });
+    expect(state(live)).toBe('Under way, 3 sets open');
+    expect(state(day('2026-09-29', squatSet, { planned: true }))).toBe('Planned');
+    const open = sessionOf({ date: '2026-09-29', work: [[squat, [{}, {}]]], lastedMin: 54 });
+    expect(state(open)).toBe('2 sets left open');
   });
 
   it('counts the working sets of one exercise, not warm-ups or pending ones', () => {
@@ -75,7 +177,7 @@ describe('row and week lines', () => {
       [day('2026-09-29'), day('2026-09-30'), day('2026-10-01', [[squat, [{}]]], { planned: true })],
       library,
     );
-    expect(weekSummary(week, false)).toBe('2 sessions · 1 planned · 2 sets');
+    expect(weekSummary(week, false)).toBe('2 sessions, 1 planned, 2 sets');
     const [only] = historyWeeks([day('2026-10-01', [[squat, [{}]]], { planned: true })], library);
     expect(weekSummary(only, false)).toBe('1 planned');
   });
@@ -84,8 +186,8 @@ describe('row and week lines', () => {
     const [week] = historyWeeks([day('2026-09-29'), day('2026-09-30')], library, {
       exerciseId: squat.id,
     });
-    expect(weekSummary(week, true)).toMatch(/^best e1RM \d+$/);
-    expect(filteredLead(week.rows[0], squat.id)).toBe('1 set · best');
+    expect(weekSummary(week, true)).toMatch(/^best \d+ kg$/);
+    expect(filteredLead(week.rows[0], squat.id)).toMatch(/^1 set, estimated max \d+ kg$/);
   });
 
   it('falls back to a count when nothing in a filtered week can be priced', () => {
@@ -102,18 +204,6 @@ describe('row and week lines', () => {
     expect(weekSummary(week, true)).toBe('1 planned');
     // The row says what the plan holds; the word "planned" is said once, not twice.
     expect(filteredLead(week.rows[0], squat.id)).toBe('1 set planned');
-  });
-
-  it('gives the clock time of a started session only', () => {
-    expect(startClock(day('2026-09-29', squatSet, { hour: 7 }))).toBe('07:00');
-    expect(startClock(day('2026-09-29', squatSet, { planned: true }))).toBeNull();
-  });
-
-  it('says when a session was and how long it ran, or that it is planned', () => {
-    expect(sessionWhen(day('2026-09-29', squatSet, { hour: 7 }))).toBe('07:00 · in progress');
-    expect(sessionWhen(day('2026-09-29', squatSet, { planned: true }))).toBe('planned');
-    const ended = sessionOf({ date: '2026-09-29', work: squatSet, lastedMin: 54 });
-    expect(sessionWhen(ended)).toBe('18:00 · 54 min');
   });
 
   it('rounds an e1RM to whole kilos', () => {
@@ -135,10 +225,10 @@ describe('a tapped calendar day', () => {
   );
   const at = (date: string) => grid.weeks.flat().find((d) => d.date === date)!;
 
-  it('does nothing on an empty day, opens one session, offers several', () => {
+  it('does nothing on an empty day, opens one session, shows several', () => {
     expect(dayTap(at('2026-10-03'))).toEqual({ kind: 'none' });
     expect(dayTap(at('2026-10-01'))).toMatchObject({ kind: 'open' });
-    expect(dayTap(at('2026-10-02'))).toMatchObject({ kind: 'choose' });
+    expect(dayTap(at('2026-10-02'))).toMatchObject({ kind: 'show' });
     expect(dayTap(at('2026-10-05'))).toMatchObject({ kind: 'open' });
   });
 
@@ -170,7 +260,7 @@ describe("one exercise's history", () => {
     day('2026-10-03', [[bench, [{ load: 90, reps: 5 }]]]),
     day('2026-10-04', [[squat, [{}]]]),
   ];
-  const view = exerciseHistory(squat, sessions, recordBook(sessions, library, []));
+  const view = exerciseHistory(squat, sessions);
 
   it('lists the visits newest first by month, leaving out sessions with no done sets', () => {
     expect(view.sessions).toBe(2);
@@ -182,7 +272,10 @@ describe("one exercise's history", () => {
 
   it('writes the sets compactly, folding repeats and leaving warm-ups out', () => {
     const visit = view.months[1].visits[0];
-    expect(visit.sets).toEqual(['140 × 5 @ 8 ×2', '142.5 × 5 @ 8.5']);
+    expect(visit.sets).toEqual([
+      { text: '140 × 5 @ 8 ×2', best: false },
+      { text: '142.5 × 5 @ 8.5', best: true },
+    ]);
     expect(visit.warmups).toBe(1);
     expect(visit.best?.text).toBe('142.5 × 5 @ 8.5');
   });
@@ -192,13 +285,13 @@ describe("one exercise's history", () => {
     expect(view.bestE1rm!.kg).toBeGreaterThan(160);
   });
 
-  it('counts the rep counts that hold a record', () => {
-    const book = [
-      { exercise_id: squat.id, reps: 5 },
-      { exercise_id: squat.id, reps: 3 },
-      { exercise_id: bench.id, reps: 5 },
-    ] as never;
-    expect(exerciseHistory(squat, sessions, book).records).toBe(2);
+  it('draws the newest visits first, and says how many a cut month has', () => {
+    const shown = newestVisits(view.months, 1);
+    expect(shown.map((m) => [m.key, m.visits.length, m.total])).toEqual([['2026-10', 1, 1]]);
+    expect(newestVisits(view.months, 9)).toHaveLength(2);
+    const [month] = view.months;
+    const two = [{ ...month, visits: [month.visits[0], month.visits[0]] }];
+    expect(newestVisits(two, 1)[0]).toMatchObject({ visits: [month.visits[0]], total: 2 });
   });
 
   it('writes holds as clocks and finds the longest, since timed work has no e1RM', () => {
@@ -210,16 +303,19 @@ describe("one exercise's history", () => {
       }),
       sessionOf({ date: '2026-09-30', work: [[plank, [{ load: 50 }]]] }),
     ];
-    const timed = exerciseHistory(plank, held, []);
-    expect(timed.months[0].visits[1].sets).toEqual(['0:45 ×2', '1:00']);
+    const timed = exerciseHistory(plank, held);
+    expect(timed.months[0].visits[1].sets).toEqual([
+      { text: '0:45 ×2', best: false },
+      { text: '1:00', best: true },
+    ]);
     expect(timed.months[0].visits[1].best?.text).toBe('1:00');
     expect(timed.bestE1rm).toBeNull();
     expect(timed.longest).toEqual({ text: '1:00', date: '2026-09-28' });
   });
 
   it('is empty for an exercise never done', () => {
-    const none = exerciseHistory(deadlift, sessions, []);
-    expect(none).toMatchObject({ months: [], sessions: 0, bestE1rm: null, records: 0 });
+    const none = exerciseHistory(deadlift, sessions);
+    expect(none).toMatchObject({ months: [], sessions: 0, bestE1rm: null });
   });
 });
 

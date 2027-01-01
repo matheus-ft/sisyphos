@@ -1,29 +1,37 @@
 <script lang="ts">
   import { requestPersistence } from '../../../storage/durability';
   import ExportRow from '../../agora/ExportRow.svelte';
+  import { OTHER_PLATE, plateChoice, plateOptions } from '../../agoraIndex';
   import { app } from '../../app.svelte';
-  import { OTHER_PLATE, persistenceText, plateChoice, plateOptions } from '../../agoraIndex';
   import { restBell } from '../../device';
   import Button from '../../kit/Button.svelte';
   import Icon from '../../kit/Icon.svelte';
-  import ScreenHeader from '../../kit/ScreenHeader.svelte';
+  import NavBar from '../../kit/NavBar.svelte';
   import Segmented from '../../kit/Segmented.svelte';
   import Switch from '../../kit/Switch.svelte';
+  import { sampleOf } from '../../looks.svelte';
   import { promptDialog, showToast } from '../../overlays.svelte';
-  import { parsePlate, PLATE_RANGE, type PlateUnit, type Theme } from '../../prefs';
-  import { routeHash } from '../../route';
-  import { statusLine } from '../../status';
+  import { parsePlate, PLATE_RANGE, type Look, type PlateUnit, type Theme } from '../../prefs';
+  import { syncState } from '../../status';
 
   /**
-   * This device's settings: its name, the appearance, the screen and the bell, whether the
-   * browser may clear the log, the plate increments, and the way out for the
-   * data (sync, and the two CSV files).
+   * This phone's settings: how the app looks, the screen and the bell during a
+   * session, the plates, the phone's name, whether the browser may clear the
+   * log, and the ways out for the data (sync, and the spreadsheets).
    */
 
+  const LOOK_OPTIONS: { value: Look; label: string }[] = [
+    { value: 'vase', label: 'Vase' },
+    { value: 'fresco', label: 'Fresco' },
+  ];
   const THEME_OPTIONS: { value: Theme; label: string }[] = [
     { value: 'system', label: 'System' },
     { value: 'light', label: 'Light' },
     { value: 'dark', label: 'Dark' },
+  ];
+  const UNITS: { unit: PlateUnit; label: string; name: string }[] = [
+    { unit: 'kg', label: 'Kilograms', name: 'kilograms' },
+    { unit: 'lb', label: 'Pounds', name: 'pounds' },
   ];
 
   let persisted = $state<boolean | null>(null);
@@ -32,16 +40,15 @@
     void app.storage?.persisted.then((granted) => (persisted = granted));
   });
 
-  const storage = $derived(persistenceText(persisted));
-  const sync = $derived(app.status ? statusLine(app.status, app.inSession).text : 'Opening…');
+  const sync = $derived(app.status ? syncState(app.status, app.inSession).title : 'Opening');
 
-  async function nameDevice(): Promise<void> {
+  async function namePhone(): Promise<void> {
     const name = await promptDialog({
-      title: 'Name this device',
-      body: 'Shown beside a version of a session when two devices changed it.',
-      label: 'Device name',
+      title: 'Name this phone',
+      body: 'It tells versions apart when two devices change the same thing.',
+      label: 'Name',
       value: app.prefs.deviceName,
-      placeholder: 'e.g. Phone',
+      placeholder: 'My iPhone',
       confirmLabel: 'Save name',
     });
     if (name) await app.setPrefs({ deviceName: name });
@@ -55,15 +62,13 @@
 
   const plateOf = (unit: PlateUnit) => (unit === 'kg' ? app.prefs.plateKg : app.prefs.plateLb);
   const setPlate = (unit: PlateUnit, step: number) =>
-    app.setPrefs(unit === 'kg' ? { plateKg: step } : { plateLb: step });
+    void app.setPrefs(unit === 'kg' ? { plateKg: step } : { plateLb: step });
 
-  /** Picked, or with Other, typed in: the smallest change the plates allow. */
-  async function pickPlate(unit: PlateUnit, value: string): Promise<void> {
-    if (value !== OTHER_PLATE) return setPlate(unit, Number(value));
+  async function typePlate(unit: PlateUnit, name: string): Promise<void> {
     const { min, max } = PLATE_RANGE[unit];
     const text = await promptDialog({
-      title: unit === 'kg' ? 'Smallest step in kilograms' : 'Smallest step in pounds',
-      body: 'The least the bar can change by: a pair of your lightest plates.',
+      title: `Smallest step in ${name}`,
+      body: `A pair of your lightest plates, from ${min} to ${max} ${unit}.`,
       label: `Step, ${unit}`,
       value: String(plateOf(unit)),
       inputmode: 'decimal',
@@ -72,10 +77,10 @@
     if (text === null) return;
     const step = parsePlate(text, unit);
     if (step === null) {
-      showToast({ message: 'Not saved', strong: `A step is ${min} to ${max} ${unit}` });
+      showToast({ message: `Not saved. A step is ${min} to ${max} ${unit}` });
       return;
     }
-    await setPlate(unit, step);
+    setPlate(unit, step);
   }
 
   async function ask(): Promise<void> {
@@ -83,39 +88,39 @@
     persisted = await requestPersistence();
     asking = false;
     if (!persisted) {
-      showToast({ message: 'The browser has not agreed yet', strong: 'Installing the app helps' });
+      showToast({ message: 'Not yet. Adding the app to the home screen helps' });
     }
   }
 </script>
 
-<ScreenHeader title="Settings" back={{ href: routeHash({ name: 'more', page: null }) }} />
+<NavBar title="Settings" back={{ onclick: () => app.back({ name: 'more', page: null }) }} />
 
-<p class="sec caps">This device</p>
-<ul class="group">
-  <li class="row-link">
-    <button onclick={nameDevice}>
-      <span class="grow t">Device name</span>
-      <span class="v" class:empty={!app.prefs.deviceName}
-        >{app.prefs.deviceName || 'Not named'}</span
+<h2 class="sec first">Appearance</h2>
+<div class="looks" role="group" aria-label="Look">
+  {#each LOOK_OPTIONS as { value, label } (value)}
+    {@const chosen = app.prefs.look === value}
+    <button aria-pressed={chosen} onclick={() => void app.setPrefs({ look: value })}>
+      <img class={value} src={sampleOf(value)} alt="" />
+      <span
+        >{label}{#if chosen}<Icon name="check" size={18} />{/if}</span
       >
-      <Icon name="chev" size="sm" />
     </button>
-  </li>
-  <li class="plates">
-    <span class="grow t">Appearance</span>
-    <Segmented
-      full
-      label="Appearance"
-      options={THEME_OPTIONS}
-      value={app.prefs.theme}
-      onchange={(theme) => void app.setPrefs({ theme })}
-    />
-  </li>
+  {/each}
+</div>
+<div class="mode">
+  <Segmented
+    full
+    label="Light or dark"
+    options={THEME_OPTIONS}
+    value={app.prefs.theme}
+    onchange={(theme) => void app.setPrefs({ theme })}
+  />
+</div>
+
+<h2 class="sec">During a session</h2>
+<ul class="group">
   <li>
-    <span class="grow" id="awake-l">
-      <span class="t">Keep screen on</span>
-      <span class="s">during a session</span>
-    </span>
+    <span class="grow" id="awake-l">Keep the screen on</span>
     <Switch
       labelledby="awake-l"
       checked={app.prefs.keepAwake}
@@ -123,97 +128,149 @@
     />
   </li>
   <li>
-    <span class="grow" id="chime-l">
-      <span class="t">Chime at zero</span>
-      <span class="s">while the app is open</span>
-    </span>
+    <span class="grow" id="chime-l">Bell at the end of a rest</span>
     <Switch labelledby="chime-l" checked={app.prefs.chime} onchange={chime} />
   </li>
+</ul>
+<p class="group-foot">The bell rings only while the app is open on screen.</p>
+
+<h2 class="sec">Smallest step on the bar</h2>
+<ul class="group">
+  {#each UNITS as { unit, label, name } (unit)}
+    {@const now = plateOf(unit)}
+    <li class="step">
+      <span>{label}</span>
+      <Segmented
+        full
+        label="Smallest step in {name}"
+        options={plateOptions(unit, now)}
+        value={plateChoice(unit, now)}
+        onchange={(value) =>
+          value === OTHER_PLATE ? void typePlate(unit, name) : setPlate(unit, Number(value))}
+      />
+    </li>
+  {/each}
+</ul>
+<p class="group-foot">
+  What − and + change a load by, and what suggested and percentage loads are rounded to. Other takes
+  any step, such as 0.5 for fractional plates.
+</p>
+
+<h2 class="sec">This phone</h2>
+<ul class="group">
+  <li class="row-link">
+    <button onclick={namePhone}>
+      <span class="grow">Name</span>
+      <span class="v name-v">{app.prefs.deviceName || 'None'}</span>
+      <span class="more"><Icon name="chev" size={14} /></span>
+    </button>
+  </li>
   <li>
-    <span class="grow">
-      <span class="t">Persistent storage</span>
-      <span class="s wraps">{storage.line}</span>
-    </span>
-    {#if storage.granted}
-      <span class="granted"><Icon name="check" size="sm" stroke={2.4} /> Granted</span>
-    {:else if persisted === false}
-      <span class="v">Not yet</span>
-      <Button variant="quiet" disabled={asking} onclick={ask}>Ask</Button>
+    <span class="grow">Protected storage</span>
+    {#if persisted === null}
+      <span class="v">Checking</span>
+    {:else if persisted}
+      <span class="v granted"><Icon name="check" size={18} /> On</span>
+    {:else}
+      <span class="v">Off</span>
+      <Button disabled={asking} onclick={ask}>Turn on</Button>
     {/if}
   </li>
 </ul>
-
-<p class="sec caps">Plate increments</p>
-<ul class="group">
-  <li class="plates">
-    <span class="grow t" id="kg-l">Kilograms</span>
-    <Segmented
-      full
-      label="Kilogram plate increment"
-      options={plateOptions('kg', app.prefs.plateKg)}
-      value={plateChoice('kg', app.prefs.plateKg)}
-      onchange={(value) => void pickPlate('kg', value)}
-    />
-  </li>
-  <li class="plates">
-    <span class="grow t" id="lb-l">Pounds</span>
-    <Segmented
-      full
-      label="Pound plate increment"
-      options={plateOptions('lb', app.prefs.plateLb)}
-      value={plateChoice('lb', app.prefs.plateLb)}
-      onchange={(value) => void pickPlate('lb', value)}
-    />
-  </li>
-</ul>
 <p class="group-foot">
-  Steps the − and + buttons, and rounds percentage loads. Other takes any step, as 0.5 for
-  fractional plates.
+  {#if persisted === false}
+    The phone may clear the log when it runs out of space.
+  {:else}
+    Protected, the log is not cleared when the phone runs out of space. Deleting the app still
+    deletes it.
+  {/if}
 </p>
 
-<p class="sec caps">Sync and export</p>
+<h2 class="sec">Your data</h2>
 <ul class="group">
   <li class="row-link">
-    <a href={routeHash({ name: 'more', page: 'sync' })}>
+    <button onclick={() => app.go({ name: 'more', page: 'sync' })}>
       <span class="grow">
         <span class="t">Sync</span>
         <span class="s">{sync}</span>
       </span>
-      <Icon name="chev" size="sm" />
-    </a>
+      <span class="more"><Icon name="chev" size={14} /></span>
+    </button>
   </li>
   <ExportRow />
 </ul>
-<p class="group-foot">
-  Every set and every session as a spreadsheet, for a notebook or a coach. Nothing is sent anywhere.
-</p>
+<p class="group-foot">Spreadsheets of your log, for a notebook or a coach.</p>
 
 <style>
-  /* Four choices, Other among them, need the row's width: the unit sits above them. Appearance wraps the same way. */
-  .plates {
-    flex-wrap: wrap;
-    row-gap: var(--space-1);
-    padding-block: var(--space-2) var(--space-3);
+  .first {
+    margin-top: var(--space-3);
   }
 
-  /* Beside Not yet and Ask the line is what the button is for: let it wrap, not cut. */
-  .s.wraps {
-    white-space: normal;
-    text-wrap: balance;
+  .looks {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-3);
+    margin: 0 var(--gutter);
+  }
+  .looks button {
+    padding: 4px 4px 0;
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    transition: scale var(--dur-press) var(--ease-out);
+  }
+  .looks button:active {
+    scale: 0.98;
+  }
+  .looks button[aria-pressed='true'] {
+    box-shadow: inset 0 0 0 var(--stroke-strong) var(--accent);
+  }
+  .looks img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1000 / 437;
+    border-radius: 20px;
+    object-fit: cover;
+  }
+  /* Its own colours, whichever look the page has. */
+  .looks .vase {
+    background: #1b1512;
+  }
+  .looks span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: var(--tap);
+    font-weight: var(--fw-medium);
+  }
+  .looks button[aria-pressed='true'] span {
+    color: var(--accent);
+  }
+  .mode {
+    margin: var(--space-3) var(--gutter) 0;
+  }
+
+  .group > .step {
+    display: grid;
+    gap: var(--space-2);
+    padding-block: 12px var(--space-4);
+  }
+
+  .more {
+    display: inline-flex;
+    color: var(--ink-3);
+  }
+
+  .name-v {
+    overflow: hidden;
+    max-width: 60%;
+    text-overflow: ellipsis;
   }
 
   .granted {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
     color: var(--success);
-  }
-
-  .empty {
-    color: var(--muted);
-  }
-
-  .group :global(.seg) {
-    flex: none;
   }
 </style>

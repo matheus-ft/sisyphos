@@ -1,8 +1,10 @@
+import type { IconName } from './kit/Icon.svelte';
+
 /**
- * What shows over every screen: one toast at a time, and one dialog. Any
- * screen or action asks for them here; the shell's ToastHost and DialogHost
- * render them. They replace `window.confirm` and `window.prompt`, which an
- * installed iPhone web app shows as a bare system alert, if at all.
+ * What shows over every screen: one toast at a time, one dialog and one menu.
+ * Any screen or action asks for them here; the shell's ToastHost, DialogHost
+ * and MenuHost render them. They replace `window.confirm` and `window.prompt`,
+ * which an installed iPhone web app shows as a bare system alert, if at all.
  */
 
 export interface ToastInput {
@@ -12,7 +14,7 @@ export interface ToastInput {
   strong?: string;
   /** One action, usually Undo. Running it dismisses the toast. */
   action?: { label: string; run: () => void };
-  /** ms on screen; 5 s by default. */
+  /** ms on screen; 4 s by default, 7 s with an action. */
   duration?: number;
 }
 
@@ -46,13 +48,52 @@ export interface PromptInput {
   cancelLabel?: string;
 }
 
+export interface ChooseInput {
+  /** What is being decided: "3 sets are not done". */
+  title: string;
+  body?: string;
+  /** The ways to go on, each naming what it does; `danger` for one that destroys something. */
+  options: { value: string; label: string; danger?: boolean }[];
+  /** The way back: "Keep training". */
+  cancelLabel?: string;
+}
+
 export type DialogRequest =
   | ({ kind: 'confirm'; resolve: (ok: boolean) => void } & ConfirmInput)
-  | ({ kind: 'prompt'; resolve: (text: string | null) => void } & PromptInput);
+  | ({ kind: 'prompt'; resolve: (text: string | null) => void } & PromptInput)
+  | ({ kind: 'choose'; resolve: (value: string | null) => void } & ChooseInput);
 
-export const overlays = $state<{ toast: Toast | null; dialog: DialogRequest | null }>({
+export interface MenuItem {
+  label: string;
+  icon?: IconName;
+  onselect: () => void;
+  /** Destroys something: red, and last. */
+  danger?: boolean;
+  disabled?: boolean;
+  /** One of a set of choices: a check where it is the one in force. */
+  checked?: boolean;
+}
+
+export interface MenuRequest {
+  /** What the menu acts on, over its items: "Bench press, set 2". */
+  title?: string;
+  /** In groups, a rule between them. */
+  groups: MenuItem[][];
+  /** Where it grew from. */
+  from: { top: number; right: number; bottom: number; left: number };
+}
+
+export const overlays = $state<{
+  toast: Toast | null;
+  dialog: DialogRequest | null;
+  menu: MenuRequest | null;
+  /** The toast a sheet has come up over since, by its id. */
+  covered: number | null;
+}>({
   toast: null,
   dialog: null,
+  menu: null,
+  covered: null,
 });
 
 let next = 1;
@@ -82,12 +123,40 @@ export function promptDialog(input: PromptInput): Promise<string | null> {
   });
 }
 
+/** Offers two or more ways to go on; resolves the value chosen, or null when the lifter backs out. */
+export function chooseDialog(input: ChooseInput): Promise<string | null> {
+  return new Promise((resolve) => {
+    cancelOpen();
+    overlays.dialog = { kind: 'choose', ...input, resolve };
+  });
+}
+
+/**
+ * Opens a menu beside what it acts on: a "more" button tapped, a row held.
+ * Empty groups are dropped, so a caller can leave out what does not apply.
+ */
+export function openMenu(
+  anchor: Element,
+  groups: MenuItem[][],
+  options: { title?: string } = {},
+): void {
+  const kept = groups.filter((g) => g.length > 0);
+  if (kept.length === 0) return;
+  const { top, right, bottom, left } = anchor.getBoundingClientRect();
+  overlays.menu = { ...options, groups: kept, from: { top, right, bottom, left } };
+}
+
+export function closeMenu(): void {
+  overlays.menu = null;
+}
+
 /** Answers the open dialog and closes it. */
 export function answerDialog(answer: boolean | string | null): void {
   const open = overlays.dialog;
   if (!open) return;
   overlays.dialog = null;
   if (open.kind === 'confirm') open.resolve(answer === true);
+  else if (open.kind === 'choose') open.resolve(typeof answer === 'string' ? answer : null);
   else open.resolve(typeof answer === 'string' && answer.trim() !== '' ? answer.trim() : null);
 }
 

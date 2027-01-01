@@ -1,76 +1,81 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import Button from '../kit/Button.svelte';
+  import Sheet from '../kit/Sheet.svelte';
+  import type { Problem } from '../lifter';
+  import { confirmDialog } from '../overlays.svelte';
 
   /**
-   * The card an entry is typed into: the fields it is given, what is wrong
-   * with them in words, and the two ways out. Used by weigh-ins, reference
-   * maxes and records by hand, so all three read as one.
+   * The sheet an entry is typed into: Save at the right, × at the left, the
+   * fields between (`Field`). Used by weigh-ins, reference maxes, records and
+   * meets, so all four read as one. Closed with something typed and not saved,
+   * it asks first; what is wrong is said beside its field, which takes the focus.
    */
   interface Props {
-    submitLabel: string;
-    problem: string | null;
-    onsubmit: () => void;
-    oncancel: () => void;
+    open: boolean;
+    title: string;
+    /** Something here differs from what is saved. */
+    dirty: boolean;
+    problem: Problem | null;
+    full?: boolean;
+    /** Resolves once the write has: until then Save cannot be pressed twice. */
+    onsubmit: () => Promise<void>;
+    onclose: () => void;
     children: Snippet;
   }
-  let { submitLabel, problem, onsubmit, oncancel, children }: Props = $props();
+  let { open, title, dirty, problem, full = false, onsubmit, onclose, children }: Props = $props();
 
-  /** Opened by a link above it, the form may start below the fold: bring it up. */
-  function arrive(node: HTMLElement): void {
-    requestAnimationFrame(() =>
-      node.scrollIntoView({
-        block: 'nearest',
-        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-      }),
-    );
+  const id = $props.id();
+  let form = $state<HTMLFormElement | null>(null);
+  let saving = $state(false);
+  let asking = false;
+
+  $effect(() => {
+    if (!problem || !form) return;
+    void tick().then(() => form?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+  });
+
+  async function submit(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (saving) return;
+    saving = true;
+    try {
+      await onsubmit();
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function leave(): Promise<void> {
+    if (asking || saving) return;
+    if (dirty) {
+      asking = true;
+      const discard = await confirmDialog({
+        title: 'Discard what you entered?',
+        confirmLabel: 'Discard',
+        cancelLabel: 'Keep editing',
+        danger: true,
+      });
+      asking = false;
+      if (!discard) return;
+    }
+    onclose();
   }
 </script>
 
-<form
-  use:arrive
-  class="card entry"
-  onsubmit={(event) => {
-    event.preventDefault();
-    onsubmit();
-  }}
->
-  <div class="fields">{@render children()}</div>
-  {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
-  <div class="actions">
-    <Button type="submit" variant="quiet">{submitLabel}</Button>
-    <Button variant="link" onclick={oncancel}>Cancel</Button>
-  </div>
-</form>
+<Sheet {open} onclose={leave} label={title} {full}>
+  {#snippet action()}
+    <Button variant="primary" type="submit" form="{id}-form" disabled={saving}>Save</Button>
+  {/snippet}
+  <form id="{id}-form" bind:this={form} novalidate onsubmit={submit}>
+    {@render children()}
+  </form>
+</Sheet>
 
 <style>
-  .entry {
+  form {
     display: grid;
-    gap: var(--space-3);
-    margin: 0 12px var(--space-3);
-    padding: var(--space-4);
-    /* Clear of the tab bar when scrolled into view. */
-    scroll-margin-bottom: calc(var(--dock, 0px) + var(--space-3));
-  }
-
-  .fields {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-3) var(--space-4);
-  }
-
-  /* A field that needs the whole width says so with class="wide". */
-  .fields :global(.wide) {
-    grid-column: 1 / -1;
-  }
-
-  .actions {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-
-  .problem {
-    font-size: var(--fs-meta);
+    grid-template-columns: minmax(0, 1fr);
+    padding-top: var(--space-2);
   }
 </style>

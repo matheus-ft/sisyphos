@@ -6,7 +6,7 @@ import { insertWarmups, warmupLadder, warmupSets, type WarmupRung } from '../war
 /**
  * The warm-up suggestion an exercise card offers above its set rows: the rungs
  * toward the first working weight that are not already there. Nothing is saved
- * until the lifter adds a rung, and a rung hidden stays hidden for the session.
+ * until the lifter adds them.
  */
 
 export interface WarmupPlan {
@@ -26,7 +26,7 @@ export interface WarmupPlan {
  *
  * The working weight is the first working set's own load, else what its
  * prescription resolves to, else the suggested weight: the same order the
- * entry panel starts from.
+ * composer starts from.
  */
 export function warmupPlan(input: {
   instance: ExerciseInstance;
@@ -66,24 +66,4 @@ export function addWarmups(
     (s) => s.load?.kind === 'weight' && wanted.has(s.load.value),
   );
   return insertWarmups(session, instanceId, sets);
-}
-
-// --- hidden for the session ---------------------------------------------------------
-
-/** Where a session's hidden suggestions are kept: the tab's sessionStorage, never the log. */
-export const hiddenKey = (sessionId: Id) => `sisyphos.warmups.${sessionId}`;
-
-/** The exercises whose suggestion the lifter hid; junk reads as none. */
-export function parseHidden(text: string | null | undefined): Set<Id> {
-  if (!text) return new Set();
-  try {
-    const raw: unknown = JSON.parse(text);
-    return new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []);
-  } catch {
-    return new Set();
-  }
-}
-
-export function serializeHidden(hidden: ReadonlySet<Id>): string {
-  return JSON.stringify([...hidden]);
 }

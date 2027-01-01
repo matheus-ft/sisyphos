@@ -3,17 +3,18 @@ import {
   areaPath,
   CHART,
   dateScale,
+  dotsPath,
   monotonePath,
   monthMarks,
   nearestDay,
+  recordSpots,
   niceTicks,
+  ridgeOf,
   scaleLinear,
   stepDay,
   strataPaths,
   STRATA_OFFSETS,
   toChartX,
-  toChartY,
-  tooltipLeft,
   valueScale,
 } from '../src/ui/chart';
 
@@ -58,9 +59,10 @@ describe('niceTicks', () => {
 });
 
 describe('valueScale', () => {
-  it('puts the lowest tick on the baseline and the highest on the top', () => {
+  it('puts the lowest tick on the floor, over the baseline, and the highest on the top', () => {
     const { ticks, y } = valueScale([148, 163]);
-    expect(y(ticks[0])).toBe(CHART.bottom);
+    expect(y(ticks[0])).toBe(CHART.floor);
+    expect(CHART.floor).toBeLessThan(CHART.bottom);
     expect(y(ticks[ticks.length - 1])).toBe(CHART.top);
   });
 });
@@ -126,6 +128,23 @@ describe('monotonePath', () => {
   });
 });
 
+describe('ridgeOf', () => {
+  it('keeps every point while there is room for them', () => {
+    const wide = [0, 10, 20, 30].map((x) => ({ x, y: x }));
+    expect(ridgeOf(wide)).toEqual(wide);
+  });
+
+  it('keeps the peaks of a crowd, and its two ends', () => {
+    // Heavy and light by turns, two units apart: the light days are not the hill.
+    const crowd = Array.from({ length: 101 }, (_, i) => ({ x: i * 2, y: i % 2 ? 50 : 90 }));
+    const ridge = ridgeOf(crowd);
+    expect(ridge[0]).toBe(crowd[0]);
+    expect(ridge.at(-1)).toBe(crowd[100]);
+    expect(ridge.length).toBeLessThan(35);
+    expect(ridge.slice(1, -1).every((p) => p.y === 50)).toBe(true);
+  });
+});
+
 describe('areaPath and strata', () => {
   const pts = [
     { x: 8, y: 100 },
@@ -134,15 +153,38 @@ describe('areaPath and strata', () => {
   ];
 
   it('closes the line down to the baseline', () => {
-    expect(areaPath(pts)).toMatch(/L200,176 L8,176 Z$/);
+    expect(areaPath(pts)).toMatch(/L200,188 L8,188 Z$/);
     expect(areaPath([pts[0]])).toBe('');
   });
 
   it('repeats the line lower down, once for each stratum', () => {
     const strata = strataPaths(pts);
     expect(strata).toHaveLength(STRATA_OFFSETS.length);
-    expect(strata[0]).toBe(monotonePath(pts.map((p) => ({ ...p, y: p.y + 12 }))));
+    expect(strata[0]).toBe(monotonePath(pts.map((p) => ({ ...p, y: p.y + STRATA_OFFSETS[0] }))));
     expect(strataPaths([pts[0]])).toEqual([]);
+  });
+});
+
+describe('recordSpots', () => {
+  it('keeps every record, those the thinned line passes by apart', () => {
+    const days = Array.from({ length: 60 }, (_, i) => ({ x: i * 2, y: 100 - (i % 5) }));
+    const ridge = ridgeOf(days);
+    const spots = recordSpots(days, (i) => i < 10, ridge);
+    expect(spots).toHaveLength(10);
+    expect(spots.filter((s) => s.onRidge).length).toBeGreaterThan(0);
+    expect(spots.filter((s) => !s.onRidge).length).toBeGreaterThan(0);
+  });
+});
+
+describe('dotsPath', () => {
+  it('writes every dot into one path', () => {
+    expect(
+      dotsPath([
+        { x: 1.04, y: 2 },
+        { x: 3, y: 4.56 },
+      ]),
+    ).toBe('M1,2h0M3,4.6h0');
+    expect(dotsPath([])).toBe('');
   });
 });
 
@@ -185,17 +227,9 @@ describe('stepDay', () => {
 
 describe('toChartX', () => {
   it('turns a pointer position into the drawing own units', () => {
-    expect(toChartX(200, 100, 343)).toBe(100);
-    expect(toChartX(300, 0, 686)).toBeCloseTo(150);
+    expect(toChartX(200, 100, CHART.width)).toBe(100);
+    expect(toChartX(300, 0, 2 * CHART.width)).toBeCloseTo(150);
     expect(toChartX(5, 0, 0)).toBe(0);
-  });
-});
-
-describe('toChartY', () => {
-  it('turns a pointer height into the drawing own units', () => {
-    expect(toChartY(150, 50, 204)).toBe(100);
-    expect(toChartY(100, 0, 408)).toBeCloseTo(50);
-    expect(toChartY(5, 0, 0)).toBe(0);
   });
 });
 
@@ -207,27 +241,16 @@ describe('monthMarks', () => {
   });
 
   it('thins a long range and names the year at January', () => {
-    const marks = monthMarks('2024-01-01', '2026-10-05');
-    expect(marks.length).toBeLessThanOrEqual(7);
-    expect(marks[0].label).toBe('Jan');
-    expect(marks[0].year).toBe(2024);
+    const marks = monthMarks('2023-10-01', '2026-10-05', 40).filter((m) => m.label === 'Jan');
+    expect(marks.map((m) => m.year)).toEqual([2024, 2025, 2026]);
+    expect(monthMarks('2023-10-01', '2026-10-05').length).toBeLessThanOrEqual(7);
+  });
+
+  it('leaves out a month the edge of the card would cut', () => {
+    expect(monthMarks('2026-04-01', '2026-10-05')[0].label).toBe('May');
   });
 
   it('has none inside a range shorter than a month with no first in it', () => {
     expect(monthMarks('2026-04-10', '2026-04-20')).toEqual([]);
-  });
-});
-
-describe('tooltipLeft', () => {
-  it('sits left of the crosshair when it fits', () => {
-    expect(tooltipLeft(300, 150, 343)).toBe(140);
-  });
-
-  it('goes right when there is no room on the left', () => {
-    expect(tooltipLeft(40, 150, 343)).toBe(50);
-  });
-
-  it('stays inside the card', () => {
-    expect(tooltipLeft(100, 150, 200)).toBe(46);
   });
 });

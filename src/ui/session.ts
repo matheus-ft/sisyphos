@@ -192,7 +192,8 @@ export function editSet(
  * A set filled in ahead, in a session not started yet. Its numbers are what is
  * to be lifted, not what was, so it stays pending whatever it holds (a warm-up
  * or a hold would otherwise count as done) and takes no RPE, which is what the
- * set will feel like once it is lifted.
+ * set will feel like once it is lifted. Either number may be missing: a weight
+ * chosen at lunch with its reps still open. Also how a set under way is put off.
  */
 export function planSet(
   session: Session,
@@ -202,9 +203,14 @@ export function planSet(
   measure: 'weight' | 'time',
   defaultUnit: LoadUnit,
 ): Session {
-  const { rpe: _felt, ...numbers } = edit;
+  const { rpe, ...numbers } = edit;
   const next = editSet(session, instanceId, setId, numbers, measure, defaultUnit);
-  return updateSet(next, instanceId, setId, (set) => ({ ...set, state: 'pending' }));
+  return updateSet(next, instanceId, setId, (set) => ({
+    ...set,
+    state: 'pending',
+    // Null says it was not felt, as when a set marked done by mistake is put back.
+    rpe: rpe === null ? null : set.rpe,
+  }));
 }
 
 /** The number a set's load holds, whatever it measures. */
@@ -360,6 +366,50 @@ export function finish(session: Session, at: Date): Session {
   return { ...session, ended_at: at.toISOString() };
 }
 
+/**
+ * A session finished too soon, under way again. `before` is how it stood when
+ * finishing skipped the sets still to do: they are to do again, with the figures
+ * they held.
+ */
+export function reopen(session: Session, before: Session | null = null): Session {
+  const open = new Map(
+    before?.exercises.flatMap((e) =>
+      e.performed.filter((s) => s.state === 'pending').map((s) => [s.id, s]),
+    ),
+  );
+  return {
+    ...session,
+    ended_at: null,
+    exercises: session.exercises.map((e) => ({
+      ...e,
+      performed: e.performed.map((s) => (s.state === 'skipped' && open.get(s.id)) || s),
+    })),
+  };
+}
+
+/** How many sets are still to do. */
+export function openCount(session: Session): number {
+  return session.exercises.reduce(
+    (n, e) => n + e.performed.filter((s) => s.state === 'pending').length,
+    0,
+  );
+}
+
+/** Every set still to do, skipped: the lifter stopped here on purpose. */
+export function skipOpen(session: Session): Session {
+  return {
+    ...session,
+    exercises: session.exercises.map((e) => ({
+      ...e,
+      performed: e.performed.map((s) =>
+        s.state === 'pending'
+          ? { ...s, state: 'skipped' as const, load: null, reps: null, rpe: null }
+          : s,
+      ),
+    })),
+  };
+}
+
 /** A bodyweight-plus set counts the lifter's bodyweight, which the session must hold. */
 export function needsBodyweight(session: Session, exercise: Exercise): boolean {
   return exercise.load_type === 'bw_plus' && session.bodyweight_kg === null;
@@ -484,7 +534,10 @@ export function unitFor(input: {
 
 // --- templates ----------------------------------------------------------------------
 
-/** A session's done sets as the targets of a template. */
+/**
+ * A session's sets as the targets of a template: what was done and, until it is
+ * finished, what is still to do, so a plan is kept as it was planned.
+ */
 export function templateFrom(
   session: Session,
   input: { id: Id; name: string; at: Date },
@@ -499,7 +552,9 @@ export function templateFrom(
       .map((e) => ({
         exercise_id: e.exercise_id,
         rest_s: e.rest_s,
-        prescribed: e.performed.filter((s) => s.state === 'done').map(prescriptionOf),
+        prescribed: e.performed
+          .filter((s) => s.state === 'done' || (s.state === 'pending' && session.ended_at === null))
+          .map((s) => (s.state === 'done' ? prescriptionOf(s) : stillAsked(e, s))),
       }))
       .filter((e) => e.prescribed.length > 0),
     created_at: now,
@@ -529,6 +584,20 @@ function prescriptionOf(set: PerformedSet): Omit<PrescribedSet, 'id'> {
     load,
     is_warmup: set.is_warmup,
     notes: null,
+  };
+}
+
+/** What a set still to do asks for: its prescription, under the figures already put on the set. */
+function stillAsked(instance: ExerciseInstance, set: PerformedSet): Omit<PrescribedSet, 'id'> {
+  const held = prescriptionOf(set);
+  const asked = instance.prescribed.find((x) => x.id === set.prescribed_id);
+  if (!asked) return held;
+  return {
+    reps: held.reps ?? asked.reps,
+    rpe: asked.rpe,
+    load: set.load ? held.load : asked.load,
+    is_warmup: held.is_warmup,
+    notes: asked.notes,
   };
 }
 

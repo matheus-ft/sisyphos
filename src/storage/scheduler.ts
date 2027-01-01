@@ -84,7 +84,16 @@ export interface SchedulerDeps {
   locks?: Locks | null;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
+  /**
+   * Called when what the lifter is shown changes: not for each minute
+   * `exposure.oldestUnsyncedMinutes` counts, which no screen shows.
+   */
   onStatus?: (status: StatusSnapshot) => void;
+  /**
+   * Called once for each sync that changed the records on this device, before
+   * the status says how it ended; also for one that failed after changing them.
+   */
+  onDataChanged?: () => void;
   /**
    * Called whenever a sync creates conflicts or pulls ones found elsewhere,
    * with those new records. The notice lists every unresolved conflict, which
@@ -204,8 +213,8 @@ export class Scheduler {
   }
 
   /**
-   * Also passes the snapshot to `onStatus` if it differs from the last one
-   * passed, so a caller refreshing after a local write (which changes exposure)
+   * Also passes the snapshot to `onStatus` if it shows anything the last one
+   * passed did not, so a caller refreshing after a local write (which changes exposure)
    * keeps every listener current.
    */
   status(): Promise<StatusSnapshot> {
@@ -386,6 +395,7 @@ export class Scheduler {
     const { store, deviceId } = this.deps;
     let before: Known | null = null;
     let created: ConflictRecord[] = [];
+    let changed = false;
     let settings: Settings | null = null;
     let error: SyncError | null = null;
     try {
@@ -402,19 +412,33 @@ export class Scheduler {
       this.syncing = true;
       void this.refresh();
       before = await this.known();
-      const result = await this.sync({ store, remote, deviceId, now: this.now }, mode);
+      const onTaken = () => (changed = true);
+      const result = await this.sync({ store, remote, deviceId, now: this.now, onTaken }, mode);
       created = result.conflicts;
       this.unreadable = result.unreadable;
     } catch (caught) {
       error = asSyncError(caught);
     }
     this.syncing = false;
+    // First, because settling reads the store and may fail: the records changed
+    // all the same, and the app would go on showing those from before.
+    if (changed) this.tellDataChanged();
     await this.settle(mode, error, settings);
     if (before) await this.announce(before, created);
     await this.refresh();
   }
 
   // --- after a sync -------------------------------------------------------------
+
+  /** A listener that throws is the listener's problem, as for the status: the sync went as it went. */
+  private tellDataChanged(): void {
+    if (this.disposed) return;
+    try {
+      this.deps.onDataChanged?.();
+    } catch {
+      // The sync still has to be settled.
+    }
+  }
 
   /** Records how a sync ended and arms whatever retry that calls for. */
   private async settle(
@@ -547,10 +571,16 @@ export class Scheduler {
     };
   }
 
-  /** Tells `onStatus`, if anything changed. */
+  /**
+   * Tells `onStatus`, if anything it shows changed. The age of the oldest
+   * unsynced change moves every minute, and telling the app each time made it
+   * do the work of a change for nothing. What the age means to the lifter is in
+   * the exposure's level and message, which are compared.
+   */
   private emit(status: StatusSnapshot): void {
     if (this.disposed) return;
-    const key = JSON.stringify(status);
+    const shown = { ...status, exposure: { ...status.exposure, oldestUnsyncedMinutes: null } };
+    const key = JSON.stringify(shown);
     if (key === this.lastStatus) return;
     this.lastStatus = key;
     this.deps.onStatus?.(status);

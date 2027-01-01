@@ -1,22 +1,35 @@
 <script lang="ts">
-  import { fly } from 'svelte/transition';
   import { dismissToast, overlays } from '../overlays.svelte';
-  import { durationOf, easeOut } from './motion';
   import Toast from './Toast.svelte';
 
   /**
-   * Shows the toast asked for in overlays.svelte.ts, above the tab bar or at
-   * the foot of the screen, for its duration. The shell sets `--dock`, the
-   * height of whatever is docked at the bottom.
+   * Shows the toast asked for in overlays.svelte.ts just above whatever is
+   * docked at the foot of the screen (`--dock`, which the shell and the session
+   * set), so it never covers a control that stays put. One with an action stays
+   * long enough to be read and reached.
    */
-  const DEFAULT_MS = 5_000;
+  const PLAIN_MS = 4_000;
+  const ACTION_MS = 7_000;
+  /** A toast comes up under a finger still tapping: its Undo waits for it to settle. */
+  const SETTLE_MS = 400;
+
+  let settled = $state<number | null>(null);
+  $effect(() => {
+    const id = overlays.toast?.id;
+    if (id === undefined) return;
+    const timer = setTimeout(() => (settled = id), SETTLE_MS);
+    return () => clearTimeout(timer);
+  });
 
   $effect(() => {
     const toast = overlays.toast;
     if (!toast) return;
-    const timer = setTimeout(() => {
-      if (overlays.toast?.id === toast.id) dismissToast();
-    }, toast.duration ?? DEFAULT_MS);
+    const timer = setTimeout(
+      () => {
+        if (overlays.toast?.id === toast.id) dismissToast();
+      },
+      toast.duration ?? (toast.action ? ACTION_MS : PLAIN_MS),
+    );
     return () => clearTimeout(timer);
   });
 
@@ -31,7 +44,8 @@
   {#key toast.id}
     <div
       class="host"
-      transition:fly={{ y: 24, duration: durationOf('--dur-fast'), easing: easeOut }}
+      class:settled={settled === toast.id}
+      class:covered={overlays.covered === toast.id}
     >
       <Toast
         message={toast.message}
@@ -47,11 +61,16 @@
 <style>
   .host {
     position: fixed;
-    right: calc(12px + var(--safe-right));
+    right: var(--gutter);
     bottom: calc(var(--dock, var(--safe-bottom)) + 12px);
-    left: calc(12px + var(--safe-left));
+    left: var(--gutter);
     z-index: var(--z-toast);
-    max-width: 36rem;
-    margin: 0 auto;
+    pointer-events: none; /* only the pill itself */
+  }
+  .covered {
+    z-index: calc(var(--z-sheet) - 1);
+  }
+  .settled > :global(*) {
+    pointer-events: auto;
   }
 </style>

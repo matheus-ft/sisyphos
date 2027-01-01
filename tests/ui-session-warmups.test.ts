@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Exercise, ExerciseInstance, PerformedSet, Session } from '../src/model';
 import type { EntryContext } from '../src/ui/entry';
-import {
-  addWarmups,
-  hiddenKey,
-  parseHidden,
-  serializeHidden,
-  warmupPlan,
-} from '../src/ui/session/warmups';
+import { addWarmups, warmupPlan } from '../src/ui/session/warmups';
 
 let n = 0;
 const kg = (value: number) => ({ kind: 'weight' as const, value, unit: 'kg' as const });
@@ -138,19 +132,5 @@ describe('adding warm-ups', () => {
     const sets = next.exercises[0].performed;
     expect(sets).toHaveLength(2);
     expect(sets[0]).toMatchObject({ is_warmup: true, load: kg(60), reps: 3 });
-  });
-});
-
-describe('hiding the suggestion for the session', () => {
-  it('is kept per session and read back', () => {
-    expect(hiddenKey('s1')).toBe('sisyphos.warmups.s1');
-    expect([...parseHidden(serializeHidden(new Set(['a', 'b'])))]).toEqual(['a', 'b']);
-  });
-
-  it('reads junk as nothing hidden', () => {
-    expect(parseHidden(null).size).toBe(0);
-    expect(parseHidden('{not json').size).toBe(0);
-    expect(parseHidden('{"a":1}').size).toBe(0);
-    expect([...parseHidden('["a", 3, null]')]).toEqual(['a']);
   });
 });

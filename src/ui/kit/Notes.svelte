@@ -1,89 +1,43 @@
 <script lang="ts">
-  import Button from './Button.svelte';
+  import { untrack } from 'svelte';
+  import { commit } from './commit';
 
   /**
-   * A free-text note. Once its record is saved or locked (`saved`) it is read
-   * as text in the body font, full width, line breaks kept, no box, with an
-   * Edit link that turns it back into a textarea that grows with its text;
-   * leaving the field returns to text. An unsaved record keeps the field.
-   * `onchange` gets the text when the field is left changed.
+   * A free-text note, in a field that grows with its text and saves as it is
+   * typed (kit/commit.ts). What arrives from another device while the lifter is
+   * typing waits until they are done, rather than replacing their words.
    */
   interface Props {
     id: string;
     value: string;
-    saved: boolean;
-    /** Names the field and the Edit link. */
+    /** Names the field for a screen reader. */
     label: string;
     placeholder?: string;
     rows?: number;
-    onchange?: (text: string) => void;
+    onchange: (text: string) => void;
   }
-  let {
-    id,
-    value = $bindable(),
-    saved,
-    label,
-    placeholder = '',
-    rows = 2,
-    onchange,
-  }: Props = $props();
+  let { id, value, label, placeholder = '', rows = 2, onchange }: Props = $props();
 
-  let editing = $state(false);
-  const reading = $derived(saved && !editing);
-
-  function edit(): void {
-    editing = true;
-    queueMicrotask(() => document.getElementById(id)?.focus());
-  }
+  let text = $state(untrack(() => value));
+  let typing = $state(false);
+  $effect(() => {
+    if (!typing) text = value;
+  });
 </script>
 
-{#if reading}
-  <div class="read">
-    <p {id} class="text" class:none={value.trim() === ''}>
-      {value.trim() === '' ? 'No notes' : value}
-    </p>
-    <Button variant="link" aria-label="Edit {label.toLowerCase()}" onclick={edit}>Edit</Button>
-  </div>
-{:else}
-  <textarea
-    {id}
-    {rows}
-    {placeholder}
-    aria-label={label}
-    bind:value
-    onchange={(e) => onchange?.(e.currentTarget.value)}
-    onblur={() => (editing = false)}></textarea>
-{/if}
+<textarea
+  {id}
+  {rows}
+  {placeholder}
+  aria-label={label}
+  autocapitalize="sentences"
+  bind:value={text}
+  use:commit={onchange}
+  onfocus={() => (typing = true)}
+  onblur={() => (typing = false)}></textarea>
 
 <style>
-  .read {
-    display: grid;
-    justify-items: start;
-    gap: 0;
-  }
-
-  .text {
-    margin: 0;
-    width: 100%;
-    font-family: var(--font-text);
-    font-size: 1rem;
-    line-height: 1.5;
-    color: var(--ink);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-
-  .text.none {
-    color: var(--muted);
-  }
-
-  .read :global(.button-link) {
-    margin-left: calc(-1 * var(--space-2));
-  }
-
   textarea {
-    width: 100%;
-    resize: none;
     field-sizing: content;
   }
 </style>

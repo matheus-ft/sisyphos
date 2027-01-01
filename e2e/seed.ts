@@ -9,9 +9,9 @@
 //   loads climbing (squat 120 to 142.5, bench 80 to 95, deadlift 140 to 172.5).
 // - Last week's Friday has two sets still pending (History's marker).
 // - A template "Squat and bench" labelled Rebuild, block 2, week 6, day 1, Monday.
-// - Weigh-ins, reference maxes (squat 150, bench 100, deadlift 180, in August)
-//   and one hand-entered record (low-bar squat, 1 rep, 155 kg, in March).
-import type { Locator, Page } from '@playwright/test';
+// - Weigh-ins, reference maxes (squat 150, bench 100, deadlift 180, five months ago)
+//   and one hand-entered record (low-bar squat, 1 rep, 155 kg, ten months ago).
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /** What the seeding writes: only the shapes it fills, not the app's full model. */
 interface SeedSet {
@@ -80,14 +80,22 @@ interface SeedTemplate {
 /** What a test reads back from the log: only the fields it asks about. */
 interface StoredSession {
   date: string;
+  notes: string | null;
   ended_at: string | null;
+  started_at: string | null;
+  label: { name: string | null; week: number | null; day: number | null };
   exercises: { performed: { state: string }[] }[];
 }
 interface StoredTemplate {
-  label: { name: string | null; week: number | null };
+  name: string;
+  label: { name: string | null; week: number | null; day: number | null };
   exercises: {
     exercise_id: string;
-    prescribed: { reps: [number | null, number | null] | null }[];
+    prescribed: {
+      reps: [number | null, number | null] | null;
+      rpe: [number | null, number | null] | null;
+      load: SeedPrescribed['load'];
+    }[];
   }[];
 }
 
@@ -102,12 +110,14 @@ interface SisyphosApp {
       putRow(kind: string, row: Record<string, unknown>): Promise<void>;
       getSession(id: string): Promise<StoredSession | null>;
       getTemplates(): Promise<StoredTemplate[]>;
+      listSessions(from: string, to: string): Promise<StoredSession[]>;
     };
     store: { settings(): Promise<Record<string, unknown>> };
   } | null;
   sessions: { started_at: string | null }[];
   templates: unknown[];
   load(): Promise<void>;
+  setPrefs(patch: Record<string, unknown>): void;
   create(from: unknown, options: { planned: boolean }): Promise<void>;
   go(route: { name: 'train' }): void;
 }
@@ -128,7 +138,7 @@ export async function openSeeded(page: Page, options: { bare?: boolean } = {}): 
   if (options.bare) return;
   await seed(page);
   await planToday(page);
-  await page.getByRole('button', { name: 'Start', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Start session' }).waitFor();
 }
 
 /** Ten weeks of history, a template, weigh-ins and reference maxes. Skips a page that has sessions. */
@@ -409,28 +419,30 @@ export async function seed(page: Page): Promise<string> {
     };
     await log.putTemplate(template);
 
-    for (const [date, weight] of [
-      [-63, 85.1],
-      [-49, 84.7],
-      [-35, 84.6],
-      [-21, 84.0],
-      [-7, 83.6],
-      [-2, 83.4],
-    ]) {
+    const daysAgo = (days: number): string => {
       const d = new Date(today);
-      d.setDate(today.getDate() + date);
-      await log.putRow('bodyweight', { date: iso(d), weight_kg: weight, source: 'manual' });
+      d.setDate(today.getDate() - days);
+      return iso(d);
+    };
+    for (const [days, weight] of [
+      [63, 85.1],
+      [49, 84.7],
+      [35, 84.6],
+      [21, 84.0],
+      [7, 83.6],
+      [2, 83.4],
+    ]) {
+      await log.putRow('bodyweight', { date: daysAgo(days), weight_kg: weight, source: 'manual' });
     }
-    const aug = `${today.getFullYear()}-08-01`;
     for (const [lift, kg] of [
       ['squat', 150],
       ['bench', 100],
       ['deadlift', 180],
     ]) {
-      await log.putRow('oneRm', { date: aug, lift, weight_kg: kg, note: null });
+      await log.putRow('oneRm', { date: daysAgo(150), lift, weight_kg: kg, note: null });
     }
     await log.putRow('manualRecords', {
-      date: `${today.getFullYear()}-03-14`,
+      date: daysAgo(300),
       exercise_id: 'low_bar_squat',
       reps: 1,
       weight_kg: 155,
@@ -439,6 +451,72 @@ export async function seed(page: Page): Promise<string> {
     });
     await app.load();
     return `seeded ${sessions.length} sessions`;
+  });
+}
+
+/**
+ * One week of a program, "Peaking", block 1: three days, by weekday. Squat 3×5
+ * at 100 kg @7, and bench, 4×5 by feel @7, on Monday; deadlift 3×3 at 75% on
+ * Wednesday; bench 5×3 @7 and paused squats on Friday.
+ */
+export async function seedProgram(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const app = window.__sisyphos!;
+    const log = app.storage!.log;
+    type Load = SeedPrescribed['load'];
+    const feel: Load = { kind: 'weight', weight: { mode: 'rpe_driven' } };
+    const kg = (n: number): Load => ({
+      kind: 'weight',
+      weight: { mode: 'absolute', kg: [n, n] },
+    });
+    const pct = (n: number): Load => ({
+      kind: 'weight',
+      weight: { mode: 'pct_1rm', pct: [n, n], lift: 'deadlift' },
+    });
+    const ex = (exercise_id: string, sets: number, reps: number, rpe: number, load: Load) => ({
+      exercise_id,
+      rest_s: 180,
+      prescribed: Array.from({ length: sets }, () => ({
+        reps: [reps, reps] as [number, number],
+        rpe: [rpe, rpe] as [number, number],
+        load,
+        is_warmup: false,
+        notes: null,
+      })),
+    });
+    const days = [
+      {
+        name: 'W1 heavy squat',
+        weekday: 'monday',
+        exercises: [ex('low_bar_squat', 3, 5, 7, kg(100)), ex('bench', 4, 5, 7, feel)],
+      },
+      {
+        name: 'W1 deadlift',
+        weekday: 'wednesday',
+        exercises: [
+          ex('conventional_deadlift', 3, 3, 7, pct(0.75)),
+          ex('barbell_row', 3, 10, 8, feel),
+        ],
+      },
+      {
+        name: 'W1 bench',
+        weekday: 'friday',
+        exercises: [ex('bench', 5, 3, 7, feel), ex('paused_squat', 3, 4, 6.5, feel)],
+      },
+    ];
+    const now = new Date().toISOString();
+    for (const [i, day] of days.entries()) {
+      await log.putTemplate({
+        id: await log.newTemplateId(day.name),
+        name: day.name,
+        intention: 'Leave a rep in hand.',
+        label: { name: 'Peaking', block: 1, week: 1, day: i + 1, weekday: day.weekday },
+        exercises: day.exercises,
+        created_at: now,
+        updated_at: now,
+      });
+    }
+    await app.load();
   });
 }
 
@@ -467,6 +545,13 @@ export function savedSession(page: Page, id: string): Promise<StoredSession | nu
   return page.evaluate((id) => window.__sisyphos!.storage!.log.getSession(id), id);
 }
 
+/** Every session as written to the log, oldest first. */
+export function savedSessions(page: Page): Promise<StoredSession[]> {
+  return page.evaluate(() =>
+    window.__sisyphos!.storage!.log.listSessions('0000-01-01', '9999-12-31'),
+  );
+}
+
 /** Every template as written to the log. */
 export function savedTemplates(page: Page): Promise<StoredTemplate[]> {
   return page.evaluate(() => window.__sisyphos!.storage!.log.getTemplates());
@@ -485,8 +570,7 @@ export function dayFromToday(days: number): string {
 
 /**
  * Picks a day in a calendar sheet (Train's "Plan one ahead" and "Log a past
- * session"), turning a month first when the day is not on the one shown,
- * which lists only whole weeks.
+ * session"), turning to its month first when that is not the one shown.
  */
 export async function pickCalendarDay(
   sheet: Locator,
@@ -494,6 +578,11 @@ export async function pickCalendarDay(
   turn: 'Next month' | 'Previous month',
 ): Promise<void> {
   const cell = sheet.locator(`[data-date="${date}"]`);
-  if ((await cell.count()) === 0) await sheet.getByRole('button', { name: turn }).click();
+  const month = sheet.getByRole('heading', { level: 3 });
+  while ((await cell.count()) === 0) {
+    const shown = (await month.textContent())!;
+    await sheet.getByRole('button', { name: turn }).click();
+    await expect(month).not.toHaveText(shown);
+  }
   await cell.click();
 }

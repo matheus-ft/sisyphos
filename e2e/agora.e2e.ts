@@ -1,13 +1,50 @@
-// Agora: the lifter's own data, and the settings that belong to the device.
-import { expect, test } from '@playwright/test';
-import { dayFromToday, openSeeded, savedSettings } from './seed.ts';
+// Agora: its index, and the lifter's own data (the rest of its pages are in device.e2e.ts).
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { dayFromToday, openSeeded } from './seed.ts';
 
 test.beforeEach(async ({ page }) => {
   await openSeeded(page);
-  await page.getByRole('link', { name: /Agora/ }).click();
+  await page.getByRole('link', { name: /^More/ }).click();
 });
 
-test('each of the lifter’s data has its own page, linked from the index', async ({ page }) => {
+const back = (page: Page) => page.getByRole('button', { name: 'Back', exact: true }).click();
+const save = (sheet: Locator) => sheet.getByRole('button', { name: 'Save', exact: true }).click();
+// The last toast is the one that counts: the one before may still be on its way out.
+const undo = (page: Page) =>
+  page.getByRole('status').last().getByRole('button', { name: 'Undo' }).click();
+
+/** Drags a row to the left, as a thumb does. */
+async function swipe(page: Page, row: Locator): Promise<void> {
+  const box = (await row.boundingBox())!;
+  const y = box.y + box.height / 2;
+  const from = box.x + box.width - 20;
+  const touch = await page.context().newCDPSession(page);
+  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number) =>
+    touch.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: x === undefined ? [] : [{ x, y }],
+    });
+  await send('touchStart', from);
+  for (let x = from - 20; x > from - 140; x -= 20) await send('touchMove', x);
+  await send('touchEnd');
+  await touch.detach();
+}
+
+test('each of the lifter’s data has its own page, and back is back', async ({ page }) => {
+  // Sync comes first: whether the log is anywhere but here.
+  await expect(page.getByRole('main').getByRole('link').first()).toHaveText(
+    /Sync\s*Only on this phone/,
+  );
+  await expect(page.getByRole('link', { name: /^Bodyweight/ })).toContainText(
+    /83\.4 kg\s*Weighed /,
+  );
+  await expect(page.getByRole('link', { name: /^Reference maxes/ })).toContainText(
+    'Squat 150, bench 100, deadlift 180',
+  );
+  await page.evaluate(() => window.__sisyphos!.setPrefs({ deviceName: 'Bench phone' }));
+  await expect(page.getByRole('link', { name: /^Settings/ })).toContainText('Bench phone');
+
+  let depth: number | null = null;
   for (const [name, route] of [
     [/^Bodyweight/, 'bodyweight'],
     [/^Reference maxes/, 'maxes'],
@@ -16,64 +53,151 @@ test('each of the lifter’s data has its own page, linked from the index', asyn
   ] as const) {
     await page.getByRole('link', { name }).click();
     await expect(page).toHaveURL(new RegExp(`#/more/${route}$`));
-    // Back to the index: the page is a route, so back is back.
-    await page.getByRole('link', { name: 'Back' }).click();
+    await back(page);
     await expect(page).toHaveURL(/#\/more$/);
+    // Back went back rather than on to a new page, so the history never grows.
+    const length = await page.evaluate(() => history.length);
+    depth ??= length;
+    expect(length).toBe(depth);
   }
-  // The one Lifter page is gone: its old address lands on the index.
+
+  // An address that names no page lands on the index.
   await page.goto('/#/more/lifter');
   await expect(page.getByRole('heading', { name: 'Agora' })).toBeVisible();
 });
 
-test('a weigh-in is added', async ({ page }) => {
+test('a weigh-in is added, changed, and deleted with a way back', async ({ page }) => {
   await page.getByRole('link', { name: /^Bodyweight/ }).click();
-  await expect(page).toHaveURL(/#\/more\/bodyweight$/);
+  const latest = page.getByRole('region', { name: 'Latest weigh-in' });
+  await expect(latest).toContainText('83.4');
+  await expect(latest).toContainText(/Down 1\.\d kg since/);
 
-  const weighIns = page.getByRole('region', { name: 'Bodyweight' });
-  await weighIns.getByRole('button', { name: 'Add weigh-in' }).click();
-  await weighIns.getByRole('textbox', { name: 'Weight, kg' }).fill('82.6');
-  await weighIns.getByRole('button', { name: 'Save weigh-in' }).click();
-  await expect(page.getByRole('status')).toContainText('Weigh-in saved');
-  await expect(page.getByRole('status')).toContainText('82.6 kg');
-  await expect(weighIns.getByRole('listitem').first()).toContainText('82.6');
+  await page.getByRole('button', { name: 'Add a weigh-in' }).click();
+  const adding = page.getByRole('dialog', { name: 'New weigh-in' });
+  await expect(adding.getByLabel('Date')).toHaveValue(dayFromToday(0));
+
+  // What is wrong is said beside the field, and nothing is written.
+  await adding.getByLabel('Weight, kg').fill('8');
+  await save(adding);
+  await expect(adding.getByRole('alert')).toContainText('between 20 and 400');
+  await expect(adding.getByLabel('Weight, kg')).toBeFocused();
+
+  await adding.getByLabel('Weight, kg').fill('82,6');
+  await save(adding);
+  await expect(page.getByRole('status').last()).toContainText('Weigh-in saved');
+  await expect(page.getByRole('status').last()).toContainText('82.6 kg');
 
   // It is in the log, not only on screen.
   await page.reload();
-  await expect(
-    page.getByRole('region', { name: 'Bodyweight' }).getByRole('listitem').first(),
-  ).toContainText('82.6');
+  await expect(latest).toContainText('82.6');
+  const rows = page.getByRole('main').getByRole('listitem');
+  await expect(rows).toHaveCount(7);
+  await expect(rows.first()).toContainText(/[A-Z][a-z]+day \d/);
+
+  // Moved to another day it is still one weigh-in.
+  await rows.first().getByRole('button').click();
+  const changing = page.getByRole('dialog', { name: 'Change weigh-in' });
+  await expect(changing.getByLabel('Weight, kg')).toHaveValue('82.6');
+  await changing.getByLabel('Date').fill(dayFromToday(-1));
+  await save(changing);
+  await expect(page.getByRole('status').last()).toContainText('Weigh-in changed');
+  await expect(rows).toHaveCount(7);
+  await undo(page);
+  await expect(latest).toContainText('Today');
+  await expect(rows).toHaveCount(7);
+
+  // Swiped away, and back.
+  await expect(changing).toHaveCount(0);
+  await swipe(page, rows.first());
+  await rows.first().getByRole('button', { name: 'Delete' }).click();
+  await expect(page.getByRole('status').last()).toContainText('Weigh-in deleted');
+  await expect(rows).toHaveCount(6);
+  await undo(page);
+  await expect(rows).toHaveCount(7);
+  await expect(latest).toContainText('82.6');
 });
 
-test('Edit max opens on the max in force, today, and a suggestion fills the form', async ({
+test('a page left open overnight is on the new day', async ({ page }) => {
+  await page.getByRole('link', { name: /^Bodyweight/ }).click();
+  await expect(page.getByRole('region', { name: 'Latest weigh-in' })).toBeVisible();
+  // Morning, with the app brought back: iOS ran none of its timers while it was away.
+  await page.clock.install({ time: new Date(`${dayFromToday(1)}T07:00:00`) });
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+
+  await page.getByRole('button', { name: 'Add a weigh-in' }).click();
+  const sheet = page.getByRole('dialog', { name: 'New weigh-in' });
+  await expect(sheet.getByLabel('Date')).toHaveValue(dayFromToday(1));
+  await sheet.getByLabel(/^Weight/).fill('83');
+  await save(sheet);
+  await expect(page.getByRole('region', { name: 'Latest weigh-in' })).toContainText('Today');
+});
+
+test('a sheet closed with something typed asks first', async ({ page }) => {
+  await page.getByRole('link', { name: /^Bodyweight/ }).click();
+  await page.getByRole('button', { name: 'Add a weigh-in' }).click();
+  const sheet = page.getByRole('dialog', { name: 'New weigh-in' });
+  await sheet.getByLabel('Weight, kg').fill('82.6');
+
+  const ask = page.getByRole('alertdialog');
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await ask.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(sheet.getByLabel('Weight, kg')).toHaveValue('82.6');
+
+  // The phone's own Back asks as well, and stays on the page.
+  await page.goBack();
+  await expect(ask).toBeVisible();
+  await expect(page).toHaveURL(/#\/more\/bodyweight$/);
+  await ask.getByRole('button', { name: 'Discard' }).click();
+  await expect(sheet).toHaveCount(0);
+
+  // With nothing typed there is nothing to ask.
+  await page.getByRole('button', { name: 'Add a weigh-in' }).click();
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(ask).toHaveCount(0);
+});
+
+test('a new max starts from the one in force, today, and the estimate only fills the form', async ({
   page,
 }) => {
   await page.getByRole('link', { name: /^Reference maxes/ }).click();
   await expect(page).toHaveURL(/#\/more\/maxes$/);
 
-  // The seeded squat max is 150, set on the first of August.
-  const squat = page.locator('.max').first();
+  // The seeded squat max is 150, set months ago.
+  const squat = page.getByRole('button', { name: /^Squat, .*Set a new max$/ });
   await expect(squat).toContainText('150');
-  await squat.getByRole('button', { name: 'Edit max' }).click();
-  await expect(page.getByRole('textbox', { name: 'Max, kg' })).toHaveValue('150');
-  await expect(page.getByLabel('From')).toHaveValue(dayFromToday(0));
-  await page.getByRole('button', { name: 'Cancel' }).click();
+  // The recent estimate stands beside it, and is offered in the sheet.
+  await expect(squat).toContainText(/Estimated \d+/);
+  await squat.click();
+  const sheet = page.getByRole('dialog', { name: 'New squat max' });
+  const max = sheet.getByLabel('Max, kg');
+  await expect(max).toHaveValue('150');
+  await expect(sheet.getByLabel('Date')).toHaveValue(dayFromToday(0));
 
-  // "Use" only fills the form with the recent best e1RM; saving is the lifter's.
-  const use = page.getByRole('button', { name: /^Use \d/ }).first();
-  const suggested = (await use.innerText()).replace('Use ', '');
+  const use = sheet.getByRole('button', { name: /^Use \d/ });
+  const suggested = /^Use (\d+)/.exec(await use.innerText())![1];
   await use.click();
-  const max = page.getByRole('textbox', { name: 'Max, kg' });
   await expect(max).toHaveValue(suggested);
-  await page.getByRole('button', { name: /^Save \w+ max$/ }).click();
-  await expect(page.getByRole('status')).toContainText(/max saved/);
-  await expect(page.getByRole('status')).toContainText(`${suggested} kg`);
-  const today = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
-  await expect(page.getByText(`set ${today}`)).toBeVisible();
+  await sheet.getByLabel('Note').fill('Test day');
+  await save(sheet);
+  await expect(page.getByRole('status').last()).toContainText('Squat max saved');
+  await expect(squat).toContainText(suggested);
+  await expect(squat).toContainText('Test day');
 
-  // Edit max now opens on the new one.
+  // In the log, with the one before it under History, where it can be deleted.
   await page.reload();
-  await page.locator('.max').first().getByRole('button', { name: 'Edit max' }).click();
-  await expect(page.getByRole('textbox', { name: 'Max, kg' })).toHaveValue(suggested);
+  await expect(squat).toContainText(suggested);
+  const history = page.getByRole('list', { name: 'Squat maxes' }).getByRole('listitem');
+  await expect(history).toHaveCount(2);
+  await history.first().getByRole('button').click();
+  await page
+    .getByRole('dialog', { name: 'Change squat max' })
+    .getByRole('button', { name: 'Delete max' })
+    .click();
+  await expect(page.getByRole('status').last()).toContainText('Squat max deleted');
+  await expect(squat).toContainText('150');
+  await undo(page);
+  await expect(squat).toContainText(suggested);
 });
 
 test('a meet is entered, stands beside the reference max and in Labours, and is changed and deleted', async ({
@@ -81,33 +205,30 @@ test('a meet is entered, stands beside the reference max and in Labours, and is 
 }) => {
   await page.getByRole('link', { name: /^Meets/ }).click();
   await expect(page).toHaveURL(/#\/more\/meets$/);
-  const meets = page.getByRole('region', { name: 'Meets' });
   await expect(page.getByText('No meets yet')).toBeVisible();
 
-  await meets.getByRole('button', { name: 'Add a meet' }).click();
-  await meets.getByRole('textbox', { name: 'Name' }).fill('Regionals');
-  await meets.getByLabel('Date', { exact: true }).fill(dayFromToday(-20));
-  await meets.getByRole('textbox', { name: 'Location' }).fill('Lisbon');
-  // A new meet keeps the editable field.
-  await expect(meets.getByRole('textbox', { name: 'Notes' })).toBeEditable();
-  await meets.getByRole('textbox', { name: 'Bodyweight, kg' }).fill('82.6');
+  await page.getByRole('main').getByRole('button', { name: 'Add a meet' }).first().click();
+  let sheet = page.getByRole('dialog', { name: 'New meet' });
+  await sheet.getByRole('textbox', { name: 'Name' }).fill('Regionals');
+  await sheet.getByLabel('Date', { exact: true }).fill(dayFromToday(-20));
+  await sheet.getByRole('textbox', { name: 'Location' }).fill('Lisbon');
+  await sheet.getByRole('textbox', { name: 'Bodyweight, kg' }).fill('82.6');
 
-  // A 3 x 3 grid: a row for each lift, with its exercise to choose.
-  await expect(meets.getByRole('combobox', { name: 'Squat' })).toHaveValue('low_bar_squat');
-  await expect(meets.getByRole('combobox', { name: 'Deadlift' })).toHaveValue(
-    'conventional_deadlift',
-  );
+  // A row for each lift, with its exercise to choose where there is more than one.
+  const which = (lift: string) => sheet.getByRole('combobox', { name: lift });
+  await expect(which('Squat')).toHaveValue('low_bar_squat');
+  await expect(which('Bench')).toHaveCount(0);
+  await expect(which('Deadlift')).toHaveValue('conventional_deadlift');
   // Only that lift's competition exercises are offered.
-  expect(
-    (
-      await meets.getByRole('combobox', { name: 'Squat' }).locator('option').allTextContents()
-    ).sort(),
-  ).toEqual(['High-Bar Squat', 'Low-Bar Squat']);
-  await meets.getByRole('combobox', { name: 'Deadlift' }).selectOption({ label: 'Sumo Deadlift' });
+  expect((await which('Squat').locator('option').allTextContents()).sort()).toEqual([
+    'High-Bar Squat',
+    'Low-Bar Squat',
+  ]);
+  await which('Deadlift').selectOption({ label: 'Sumo Deadlift' });
   const weight = (lift: string, n: number) =>
-    meets.getByRole('textbox', { name: `${lift} attempt ${n}, kg` });
+    sheet.getByRole('textbox', { name: `${lift} attempt ${n}, kg` });
   const verdict = (lift: string, n: number) =>
-    meets.getByRole('switch', { name: `${lift} attempt ${n} good` });
+    sheet.getByRole('switch', { name: `${lift} attempt ${n} good` });
 
   await weight('Squat', 1).fill('200');
   await weight('Squat', 2).fill('210');
@@ -117,87 +238,183 @@ test('a meet is entered, stands beside the reference max and in Labours, and is 
   await weight('Deadlift', 1).fill('240');
   await weight('Deadlift', 2).fill('250');
   // An attempt with no weight cannot be marked; one with a weight starts good.
-  await expect(verdict('Bench', 3)).toBeDisabled();
+  await expect(verdict('Bench', 3)).toHaveCount(0);
   await expect(verdict('Squat', 2)).toHaveAttribute('aria-checked', 'true');
   await verdict('Squat', 2).click();
   await expect(verdict('Squat', 2)).toHaveAttribute('aria-checked', 'false');
   await expect(verdict('Squat', 2)).toHaveText('Missed');
 
-  await meets.getByRole('button', { name: 'Add meet' }).click();
-  await expect(page.getByRole('status')).toContainText('Meet added');
+  await save(sheet);
+  await expect(page.getByRole('status').last()).toContainText('Meet added');
   // 207.5 + 137.5 + 250: the heaviest good attempt of each lift.
-  const row = meets.getByRole('listitem').first();
-  await expect(row).toContainText('Regionals');
-  await expect(row).toContainText('Lisbon');
-  await expect(row).toContainText('595 kg');
-  await expect(meets.getByRole('table')).toContainText('207.5');
+  const card = page.getByRole('button', { name: /^Regionals/ });
+  await expect(card).toContainText('Lisbon');
+  await expect(card).toContainText('595 kg');
+  await expect(card).toHaveAccessibleName(/Squat 200 good, 210 missed, 207\.5 good/);
 
   // It is in the log, not only on screen.
   await page.reload();
-  await expect(
-    page.getByRole('region', { name: 'Meets' }).getByRole('listitem').first(),
-  ).toContainText('595 kg');
+  await expect(card).toContainText('595 kg');
 
   // Beside the reference max, apart from the best single in training.
-  await page.getByRole('link', { name: 'Back' }).click();
+  await back(page);
   await page.getByRole('link', { name: /^Reference maxes/ }).click();
-  const squat = page.locator('.max').first();
-  await expect(squat).toContainText(/Best single\s*155/);
-  await expect(squat).toContainText(/At a meet\s*207\.5/);
+  const beside = page
+    .getByRole('table')
+    .getByRole('row', { name: /^Squat/ })
+    .getByRole('cell');
+  await expect(beside.nth(1)).toContainText('155');
+  await expect(beside.nth(2)).toContainText('207.5');
+  await expect(beside.nth(2)).toContainText('Regionals');
 
   // In Labours it stands above the table, and the one-rep record is still training's.
-  await page.getByRole('link', { name: /Athloi/ }).click();
+  await page.getByRole('link', { name: 'Progress' }).click();
   await page.getByRole('button', { name: 'Labours' }).click();
   await page.getByRole('tab', { name: 'Low-Bar Squat' }).click();
-  const atMeet = page.getByRole('link', { name: /^At a meet, 207\.5 kilograms/ });
-  await expect(atMeet).toBeVisible();
-  await expect(page.getByRole('link', { name: /^1 rep, 155 kilograms/ })).toBeVisible();
-  await atMeet.click();
+  await expect(page.getByRole('button', { name: /^1 rep, 155 kilograms/ })).toBeVisible();
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: /207\.5/ })
+    .click();
   await expect(page).toHaveURL(/#\/more\/meets$/);
 
-  // Changed in the editor: the grid holds what was entered.
-  await page.getByRole('button', { name: /^Regionals/ }).click();
+  // Changed in the editor: it holds what was entered.
+  await card.click();
+  sheet = page.getByRole('dialog', { name: 'Meet' });
   await expect(weight('Squat', 3)).toHaveValue('207.5');
   await expect(verdict('Squat', 2)).toHaveAttribute('aria-checked', 'false');
-  await expect(meets.getByRole('combobox', { name: 'Deadlift' })).toHaveValue('sumo_deadlift');
-  await meets.getByRole('textbox', { name: 'Placing' }).fill('2');
+  await expect(which('Deadlift')).toHaveValue('sumo_deadlift');
+  await sheet.getByRole('textbox', { name: 'Placing' }).fill('2');
+  await sheet.getByRole('textbox', { name: 'Notes' }).fill('Opener felt light.');
   await weight('Squat', 3).fill('212.5');
-
-  // Notes: a saved meet reads them as text, Edit gives the field back, leaving it returns to text.
-  const noted = meets.locator('[id$="-notes"]');
-  await expect(noted).toHaveCount(1);
-  await expect(meets.getByRole('textbox', { name: 'Notes' })).toHaveCount(0);
-  await meets.getByRole('button', { name: 'Edit notes' }).click();
-  await meets
-    .getByRole('textbox', { name: 'Notes' })
-    .fill('Opener felt light.\nThird was a grinder.');
-  await meets.getByRole('textbox', { name: 'Notes' }).blur();
-  await expect(meets.getByRole('textbox', { name: 'Notes' })).toHaveCount(0);
-  await expect(noted).toHaveCSS('white-space', 'pre-wrap');
-  await expect(noted).toHaveText('Opener felt light.\nThird was a grinder.');
-  await meets.getByRole('button', { name: 'Save meet' }).click();
+  await save(sheet);
   await expect(page.getByRole('status').filter({ hasText: 'Meet saved' })).toBeVisible();
-  await expect(meets.getByRole('listitem').first()).toContainText('600 kg');
+  await expect(card).toContainText('600 kg');
+  await expect(card).toContainText('placed 2');
 
   // Said when it is wrong, and nothing is written.
-  await page.getByRole('button', { name: /^Regionals/ }).click();
+  await card.click();
+  await expect(sheet.getByRole('textbox', { name: 'Notes' })).toHaveValue('Opener felt light.');
   await weight('Bench', 1).fill('heavy');
-  await meets.getByRole('button', { name: 'Save meet' }).click();
-  await expect(meets.getByRole('alert')).toContainText('Bench 1');
-  await meets.getByRole('button', { name: 'Cancel' }).click();
+  await save(sheet);
+  await expect(sheet.getByRole('alert')).toContainText('Bench 1');
+  await expect(weight('Bench', 1)).toBeFocused();
+  await weight('Bench', 1).fill('130');
 
-  // Deleted once confirmed, and the deletion can be undone.
-  await page.getByRole('button', { name: /^Regionals/ }).click();
-  await meets.getByRole('button', { name: 'Delete meet' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete meet' }).click();
-  const deleted = page.getByRole('status').filter({ hasText: 'Meet deleted' });
-  await expect(deleted).toBeVisible();
+  // Deleted, and the deletion can be undone.
+  await sheet.getByRole('button', { name: 'Delete meet' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Meet deleted' })).toBeVisible();
   await expect(page.getByText('No meets yet')).toBeVisible();
-  await deleted.getByRole('button', { name: 'Undo' }).click();
-  await expect(meets.getByRole('listitem').first()).toContainText('Regionals');
+  await undo(page);
+  await expect(card).toContainText('600 kg');
 });
 
-test('records are a table of reps by lift: a cell edits its hand-entered value in place', async ({
+test('the latest meet stands under the bests, each stance named, and a missing total in words', async ({
+  page,
+}) => {
+  await page.evaluate(
+    async (dates) => {
+      const app = window.__sisyphos as unknown as { saveMeet(meet: unknown): Promise<boolean> };
+      const at = new Date().toISOString();
+      const row = (id: string, ...kgs: number[]) =>
+        [0, 1, 2].map((i) =>
+          kgs[i] ? { exercise_id: id, weight_kg: Math.abs(kgs[i]), good: kgs[i] > 0 } : null,
+        );
+      const meet = (date: string, name: string, lifts: Record<string, unknown>) => ({
+        id: `${date}-aaaa`,
+        date,
+        name,
+        location: null,
+        federation: null,
+        weight_class: null,
+        equipment: null,
+        bodyweight_kg: null,
+        placing: null,
+        notes: null,
+        created_at: at,
+        updated_at: at,
+        device_id: 'test',
+        lifts,
+      });
+      await app.saveMeet(
+        meet(dates[0], 'Regionals', {
+          squat: row('low_bar_squat', 205),
+          bench: row('bench', 140),
+          deadlift: row('conventional_deadlift', 260),
+        }),
+      );
+      await app.saveMeet(
+        meet(dates[1], 'Nationals', {
+          squat: row('low_bar_squat', 210),
+          bench: row('bench', -145, -145, -145),
+          deadlift: row('sumo_deadlift', 240, 250),
+        }),
+      );
+    },
+    [dayFromToday(-90), dayFromToday(-20)],
+  );
+  await expect(page.getByRole('link', { name: /^Meets/ })).toContainText(
+    '2 past meets, best total 605 kg',
+  );
+  await page.getByRole('link', { name: /^Meets/ }).click();
+
+  const latest = page.getByRole('region', { name: /^Latest, Nationals/ });
+  await expect(latest).toContainText('210');
+  await expect(latest).toContainText(/250\s*Sumo/);
+  await expect(latest).toContainText('No total');
+  await expect(page.getByRole('button', { name: /^Nationals/ })).toContainText('No total');
+  await expect(page.getByRole('button', { name: /^Nationals/ })).toHaveAccessibleName(
+    /No total.*Sumo deadlift 240 good/,
+  );
+  await expect(page.getByRole('button', { name: /^Regionals/ })).toContainText('Conventional');
+
+  // Four columns and a stance's name still fit the smallest phone.
+  await page.setViewportSize({ width: 375, height: 667 });
+  const fits = await page.evaluate(
+    () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+  );
+  expect(fits).toBe(true);
+});
+
+test('a meet half entered is still there after the app is closed', async ({ page }) => {
+  await page.getByRole('link', { name: /^Meets/ }).click();
+  await page.getByRole('main').getByRole('button', { name: 'Add a meet' }).first().click();
+  const sheet = page.getByRole('dialog', { name: 'New meet' });
+  await sheet.getByRole('textbox', { name: 'Name' }).fill('Regionals');
+  await sheet.getByRole('textbox', { name: 'Squat attempt 1, kg' }).fill('200');
+
+  await page.reload();
+  await expect(sheet.getByRole('textbox', { name: 'Name' })).toHaveValue('Regionals');
+  await expect(sheet.getByRole('textbox', { name: 'Squat attempt 1, kg' })).toHaveValue('200');
+
+  // Discarded on purpose, it is gone for good.
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Discard' }).click();
+  await expect(sheet).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText('No meets yet')).toBeVisible();
+  await expect(sheet).toHaveCount(0);
+});
+
+test('the next meet counts the days, here and on the index', async ({ page }) => {
+  await page.getByRole('link', { name: /^Meets/ }).click();
+  await page.getByRole('main').getByRole('button', { name: 'Add a meet' }).first().click();
+  const sheet = page.getByRole('dialog', { name: 'New meet' });
+  await sheet.getByLabel('Date', { exact: true }).fill(dayFromToday(42));
+  // Its attempts wait until it has been lifted.
+  await expect(sheet.getByRole('textbox', { name: /attempt/ })).toHaveCount(0);
+  await save(sheet);
+  await expect(sheet.getByRole('alert')).toHaveText('Give the meet a name.');
+  await sheet.getByRole('textbox', { name: 'Name' }).fill('Nationals');
+  await save(sheet);
+
+  const next = page.getByRole('button', { name: /^Next meet: Nationals/ });
+  await expect(next).toContainText(/42\s*days to go/);
+  await back(page);
+  await expect(page.getByRole('link', { name: /^Meets/ })).toContainText('In 42 days');
+});
+
+test('records are a table of reps by lift, and a cell opens what is behind it', async ({
   page,
 }) => {
   await page.getByRole('link', { name: /^Records/ }).click();
@@ -215,202 +432,56 @@ test('records are a table of reps by lift: a cell edits its hand-entered value i
     Array.from({ length: 10 }, (_, i) => String(i + 1)),
   );
 
-  // It fits the phone: nothing scrolls sideways.
+  // It fits the smallest phone, and every cell is one target a thumb can hit.
+  await page.setViewportSize({ width: 375, height: 667 });
   const fits = await page.evaluate(
     () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
   );
   expect(fits).toBe(true);
+  const small = await table.getByRole('button').evaluateAll(
+    (cells) =>
+      cells.filter((c) => {
+        const { width, height } = c.getBoundingClientRect();
+        return width < 44 || height < 44;
+      }).length,
+  );
+  expect(small).toBe(0);
 
-  // The seeded single is entered by hand; the five is logged, and its date opens the session.
-  const single = table.getByRole('button', { name: /^Low-Bar Squat, 1 rep, 155 kilograms/ });
-  await expect(single).toHaveText('155');
-  const five = table.getByRole('button', { name: /^Low-Bar Squat, 5 reps, 142\.5 kilograms/ });
-  await expect(five).toHaveText('142.5');
-  await expect(
-    table.getByRole('link', { name: /^Low-Bar Squat, 5 reps: open the session/ }),
-  ).toBeVisible();
+  // The seeded single was entered by hand; it is changed from its sheet.
+  const cell = (name: RegExp) => table.getByRole('button', { name });
+  await cell(/^Low-Bar Squat, 1 rep, 155 kilograms/).click();
+  const single = page.getByRole('dialog', { name: 'Low-Bar Squat, 1 rep' });
+  await expect(single).toContainText('Gym mock meet');
+  await single.getByRole('button', { name: /^Change/ }).click();
+  await expect(single.getByLabel('Weight, kg')).toHaveValue('155');
+  await single.getByLabel('Weight, kg').fill('160');
+  await save(single);
+  await expect(page.getByRole('status').last()).toContainText('Record changed');
 
-  // A tap edits the hand-entered value: weight and date, in place.
-  await single.click();
-  const edit = table.getByRole('textbox', { name: 'Weight, kg' });
-  await expect(edit).toHaveValue('155');
-  await edit.fill('160');
-  await table.getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByRole('status')).toContainText('Record changed');
-  await expect(
-    table.getByRole('button', { name: /^Low-Bar Squat, 1 rep, 160 kilograms/ }),
-  ).toHaveText('160');
-
-  // It is in the log, and clearing it takes the cell back to nothing.
+  // It is in the log; removing it empties the cell, and can be undone.
   await page.reload();
-  await page
-    .getByRole('table')
-    .getByRole('button', { name: /^Low-Bar Squat, 1 rep, 160/ })
-    .click();
-  await page.getByRole('table').getByRole('button', { name: 'Clear' }).click();
-  await expect(page.getByRole('status')).toContainText('Hand-entered record cleared');
-  await expect(
-    page.getByRole('table').getByRole('button', { name: /^Low-Bar Squat, 1 rep, no record/ }),
-  ).toHaveText('–');
+  await cell(/^Low-Bar Squat, 1 rep, 160 kilograms/).click();
+  await single.getByRole('button', { name: /^Remove/ }).click();
+  await expect(page.getByRole('status').last()).toContainText('Record removed');
+  await expect(cell(/^Low-Bar Squat, 1 rep, no record/)).toHaveText('–');
+  await undo(page);
+  await expect(cell(/^Low-Bar Squat, 1 rep, 160 kilograms/)).toBeVisible();
 
   // An empty cell takes a value.
-  await page
-    .getByRole('table')
-    .getByRole('button', { name: /^Bench Press, 3 reps, no record/ })
-    .click();
-  await page.getByRole('table').getByRole('textbox', { name: 'Weight, kg' }).fill('110');
-  await page.getByRole('table').getByRole('button', { name: 'Save' }).click();
-  await expect(
-    page.getByRole('table').getByRole('button', { name: /^Bench Press, 3 reps, 110 kilograms/ }),
-  ).toHaveText('110');
+  await cell(/^Bench Press, 3 reps, no record/).click();
+  const triple = page.getByRole('dialog', { name: 'Bench Press, 3 reps' });
+  await triple.getByLabel('Weight, kg').fill('110');
+  await save(triple);
+  await expect(cell(/^Bench Press, 3 reps, 110 kilograms/)).toBeVisible();
 
-  // A logged value links to its session.
+  // One from training leads to its session, and Back returns to the table.
+  await cell(/^Low-Bar Squat, 5 reps, 142\.5 kilograms/).click();
   await page
-    .getByRole('table')
-    .getByRole('link', { name: /^Low-Bar Squat, 5 reps: open the session/ })
+    .getByRole('dialog', { name: 'Low-Bar Squat, 5 reps' })
+    .getByRole('button', { name: /Session of/ })
     .click();
   await expect(page).toHaveURL(/#\/session\//);
-});
-
-test('the library starts a blank new exercise, and filters by variation', async ({ page }) => {
-  await page.getByRole('link', { name: /^Library/ }).click();
-  await expect(page).toHaveURL(/#\/more\/library$/);
-
-  await page.getByRole('button', { name: '+ New exercise' }).click();
-  await expect(page.getByRole('textbox', { name: 'Name' })).toHaveValue('');
-  await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(page).toHaveURL(/#\/more\/library$/);
-
-  await page.getByRole('button', { name: 'Tier', exact: true }).click();
-  await page
-    .getByRole('dialog', { name: 'Tier' })
-    .getByRole('button', { name: 'Variation' })
-    .click();
-  const tiers = page.locator('.tier');
-  await expect(tiers.first()).toHaveText('Variation');
-  await expect(tiers.last()).toHaveText('Variation');
-});
-
-test('the appearance follows the phone until Light or Dark is chosen, and is kept', async ({
-  page,
-}) => {
-  await page.getByRole('link', { name: /^Settings/ }).click();
-  await expect(page).toHaveURL(/#\/more\/settings$/);
-
-  // The card's own background, which is --surface in each mode (clay, glaze).
-  const CLAY = 'rgb(240, 213, 182)';
-  const GLAZE = 'rgb(31, 24, 18)';
-  const card = page.locator('ul.group').first();
-  const theme = page.locator('html');
-  const appearance = page.getByRole('group', { name: 'Appearance' });
-  const chromeColours = () =>
-    page.evaluate(() =>
-      [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')].map(
-        (tag) => tag.content,
-      ),
-    );
-
-  // System: no attribute, and the phone decides.
-  await expect(appearance.getByRole('button', { name: 'System' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
-  await expect(theme).not.toHaveAttribute('data-theme', /.*/);
-  await page.emulateMedia({ colorScheme: 'light' });
-  await expect(card).toHaveCSS('background-color', CLAY);
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await expect(card).toHaveCSS('background-color', GLAZE);
-  expect(await chromeColours()).toEqual(['#e8c29c', '#15100c']);
-
-  // Light holds on a dark phone, and the browser chrome follows.
-  await appearance.getByRole('button', { name: 'Light' }).click();
-  await expect(theme).toHaveAttribute('data-theme', 'light');
-  await expect(card).toHaveCSS('background-color', CLAY);
-  expect(await chromeColours()).toEqual(['#e8c29c', '#e8c29c']);
-
-  // Dark holds on a light phone.
-  await page.emulateMedia({ colorScheme: 'light' });
-  await appearance.getByRole('button', { name: 'Dark' }).click();
-  await expect(theme).toHaveAttribute('data-theme', 'dark');
-  await expect(card).toHaveCSS('background-color', GLAZE);
-  expect(await chromeColours()).toEqual(['#15100c', '#15100c']);
-
-  // Kept on the device, and applied before the app has started.
-  await expect.poll(async () => (await savedSettings(page)).theme).toBe('dark');
-  await page.reload();
-  await expect(theme).toHaveAttribute('data-theme', 'dark');
-  await expect(
-    page.getByRole('group', { name: 'Appearance' }).getByRole('button', { name: 'Dark' }),
-  ).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('ul.group').first()).toHaveCSS('background-color', GLAZE);
-
-  // System again hands it back to the phone.
-  await page
-    .getByRole('group', { name: 'Appearance' })
-    .getByRole('button', { name: 'System' })
-    .click();
-  await expect(theme).not.toHaveAttribute('data-theme', /.*/);
-  await expect(page.locator('ul.group').first()).toHaveCSS('background-color', CLAY);
-  expect(await chromeColours()).toEqual(['#e8c29c', '#15100c']);
-});
-
-test('settings survive a reload', async ({ page }) => {
-  await page.getByRole('link', { name: /^Settings/ }).click();
-  await expect(page).toHaveURL(/#\/more\/settings$/);
-
-  const awake = page.getByRole('switch', { name: /^Keep screen on/ });
-  const chime = page.getByRole('switch', { name: /^Chime at zero/ });
-  await expect(awake).toHaveAttribute('aria-checked', 'false');
-  await expect(chime).toHaveAttribute('aria-checked', 'false');
-  await awake.click();
-  await chime.click();
-
-  // A step the choices do not offer is typed in: fractional plates make 0.5 kg.
-  await page
-    .getByRole('group', { name: 'Kilogram plate increment' })
-    .getByRole('button', { name: 'Other' })
-    .click();
-  await page.getByRole('alertdialog').getByRole('textbox', { name: 'Step, kg' }).fill('0,5');
-  await page.getByRole('button', { name: 'Save step' }).click();
-  await page
-    .getByRole('group', { name: 'Pound plate increment' })
-    .getByRole('button', { name: '10' })
-    .click();
-
-  await page.getByRole('button', { name: /^Device name/ }).click();
-  await page
-    .getByRole('alertdialog')
-    .getByRole('textbox', { name: 'Device name' })
-    .fill('Bench phone');
-  await page.getByRole('button', { name: 'Save name' }).click();
-
-  // Saved a moment after it shows: wait for the last of them before reloading.
-  await expect.poll(async () => (await savedSettings(page)).deviceName).toBe('Bench phone');
-  await page.reload();
-  await expect(page.getByRole('switch', { name: /^Keep screen on/ })).toHaveAttribute(
-    'aria-checked',
-    'true',
-  );
-  await expect(page.getByRole('switch', { name: /^Chime at zero/ })).toHaveAttribute(
-    'aria-checked',
-    'true',
-  );
-  await expect(
-    page
-      .getByRole('group', { name: 'Kilogram plate increment' })
-      .getByRole('button', { name: '0.5' }),
-  ).toHaveAttribute('aria-pressed', 'true');
-  await expect(
-    page.getByRole('group', { name: 'Pound plate increment' }).getByRole('button', { name: '10' }),
-  ).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('button', { name: /^Device name/ })).toContainText('Bench phone');
-
-  // The increment is what the entry panel's + steps by.
-  await page.getByRole('link', { name: /Askēsis/ }).click();
-  await page.getByRole('button', { name: 'Start', exact: true }).click();
-  await page.getByRole('button', { name: 'Enter set 1' }).click();
-  const panel = page.getByRole('dialog', { name: 'Low-Bar Squat, Set 1' });
-  await panel.getByRole('textbox', { name: 'Load' }).fill('100');
-  await panel.getByRole('button', { name: 'More load' }).click();
-  await expect(panel.getByRole('textbox', { name: 'Load' })).toHaveValue('100.5');
+  await expect(page.getByRole('region', { name: 'Low-Bar Squat' })).toBeVisible();
+  await page.goBack();
+  await expect(table).toBeVisible();
 });

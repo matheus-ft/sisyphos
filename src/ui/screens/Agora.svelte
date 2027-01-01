@@ -1,13 +1,12 @@
 <script lang="ts">
+  import { syncValue } from '../agoraIndex';
   import { app } from '../app.svelte';
-  import { countOf, libraryValue, settingsSummary } from '../agoraIndex';
-  import Icon from '../kit/Icon.svelte';
-  import ScreenHeader from '../kit/ScreenHeader.svelte';
-  import { bodyweightSummary, maxesSummary, recordsSummary } from '../lifter';
+  import Icon, { type IconName } from '../kit/Icon.svelte';
+  import NavBar from '../kit/NavBar.svelte';
+  import Tile from '../kit/Tile.svelte';
+  import { bodyweightSummary, maxesSummary, recordsSummary, weighedText } from '../lifter';
   import { meetsLine } from '../meets';
   import { routeHash, type AgoraPage } from '../route';
-  import { localDate } from '../session';
-  import { statusLine } from '../status';
   import Bodyweight from './agora/Bodyweight.svelte';
   import Conflicts from './agora/Conflicts.svelte';
   import Library from './agora/Library.svelte';
@@ -19,32 +18,36 @@
   import Templates from './agora/Templates.svelte';
 
   /**
-   * Agora, the More tab: the lifter's data (bodyweight, reference maxes, meets,
-   * records), templates, the library, settings, sync and conflicts, each its own page under `#/more/<page>`. Every row of
-   * the index says what is behind it, so most visits end here.
+   * Agora, the More tab: sync first, then the lifter's data, what they train
+   * with and this phone's settings, each its own page under `#/more/<page>`. A
+   * row says the value behind it, and under that what the value alone leaves out,
+   * so most visits end here.
    */
   interface Props {
     page: AgoraPage | null;
   }
   let { page }: Props = $props();
 
-  const today = localDate(new Date());
+  const today = $derived(app.today);
+  /** A label and value of more letters than this do not fit one line: the value goes under. */
+  const LINE = 31;
+  const maxes = $derived(maxesSummary(app.oneRms, today));
+  const meets = $derived(meetsLine(app.meets, today));
   const conflicts = $derived((app.status?.conflicts ?? 0) + (app.status?.libraryConflicts ?? 0));
-  // Conflicts have their own row here, so the sync line leaves them out.
-  const sync = $derived(
-    app.status
-      ? statusLine({ ...app.status, conflicts: 0, libraryConflicts: 0 }, app.inSession).text
-      : 'Opening…',
-  );
-  const href = (p: AgoraPage) => routeHash({ name: 'more', page: p });
 </script>
 
-{#snippet lifterRow(page: AgoraPage, label: string, line: string)}
+{#snippet row(to: AgoraPage, icon: IconName, label: string, value: string, detail = '')}
+  {@const long = label.length + value.length > LINE}
+  {@const under = long ? value : detail}
   <li class="row-link">
-    <a href={href(page)}>
+    <a href={routeHash({ name: 'more', page: to })}>
+      <Tile {icon} />
       <span class="grow">
-        <span class="t">{label}</span>
-        <span class="s">{line}</span>
+        <span class="line"
+          ><span class="t">{label}</span>{#if value && !long}<span class="v">{value}</span
+            >{/if}</span
+        >
+        {#if under}<span class="s">{under}</span>{/if}
       </span>
       <Icon name="chev" size="sm" />
     </a>
@@ -70,77 +73,64 @@
 {:else if page === 'conflicts'}
   <Conflicts />
 {:else}
-  <ScreenHeader title="Agora" lang="grc-Latn" />
+  <NavBar large inscription title="Agora" />
 
-  <p class="sec caps">Lifter</p>
-  <ul class="group">
-    {@render lifterRow('bodyweight', 'Bodyweight', bodyweightSummary(app.bodyweights))}
-    {@render lifterRow('maxes', 'Reference maxes', maxesSummary(app.oneRms, today))}
-    {@render lifterRow('meets', 'Meets', meetsLine(app.meets))}
-    {@render lifterRow('records', 'Records', recordsSummary(app.manualRecords))}
+  <ul class="group group-tiled">
+    {@render row('sync', 'cloud', 'Sync', syncValue(app.status, app.inSession))}
+    {#if conflicts > 0}
+      {@render row('conflicts', 'conflict', 'Conflicts', `${conflicts} to settle`)}
+    {/if}
   </ul>
 
-  <p class="sec caps">Training</p>
-  <ul class="group">
-    <li class="row-link">
-      <a href={href('templates')}>
-        <span class="grow t">Templates</span>
-        <span class="v">{app.templates.length}</span>
-        <Icon name="chev" size="sm" />
-      </a>
-    </li>
-    <li class="row-link">
-      <a href={href('library')}>
-        <span class="grow t">Library</span>
-        <span class="v">{libraryValue(app.library.length)}</span>
-        <Icon name="chev" size="sm" />
-      </a>
-    </li>
+  <h2 class="sec">Lifter</h2>
+  <ul class="group group-tiled">
+    {@render row(
+      'bodyweight',
+      'scale',
+      'Bodyweight',
+      bodyweightSummary(app.bodyweights),
+      weighedText(app.bodyweights, today),
+    )}
+    {@render row('maxes', 'target', 'Reference maxes', maxes ? '' : 'None yet', maxes)}
+    {@render row('meets', 'podium', 'Meets', meets.value, meets.detail)}
+    {@render row('records', 'medal', 'Records', recordsSummary(app.manualRecords))}
   </ul>
 
-  <p class="sec caps">This device</p>
-  <ul class="group">
-    <li class="row-link">
-      <a href={href('settings')}>
-        <span class="grow">
-          <span class="t">Settings</span>
-          <span class="s">{settingsSummary(app.prefs)}</span>
-        </span>
-        <Icon name="chev" size="sm" />
-      </a>
-    </li>
-    <li class="row-link">
-      <a href={href('sync')}>
-        <span class="grow">
-          <span class="t">Sync and export</span>
-          <span class="s">{sync}</span>
-        </span>
-        <Icon name="chev" size="sm" />
-      </a>
-    </li>
+  <h2 class="sec">Training</h2>
+  <ul class="group group-tiled">
+    {@render row('templates', 'list', 'Templates', String(app.templates.length))}
+    {@render row('library', 'barbell', 'Exercise library', String(app.library.length))}
   </ul>
 
-  {#if conflicts > 0}
-    <p class="sec caps">Needs you</p>
-    <ul class="group">
-      <li class="row-link">
-        <a href={href('conflicts')}>
-          <span class="warn"><Icon name="conflict" /></span>
-          <span class="grow">
-            <span class="t">Conflicts</span>
-            <span class="s">{countOf(conflicts, 'conflict')} to settle, none lost</span>
-          </span>
-          <span class="v tabular">{conflicts}</span>
-          <Icon name="chev" size="sm" />
-        </a>
-      </li>
-    </ul>
-  {/if}
+  <h2 class="sec">This phone</h2>
+  <ul class="group group-tiled">
+    {@render row('settings', 'gear', 'Settings', app.prefs.deviceName)}
+  </ul>
 {/if}
 
 <style>
-  .warn {
-    display: inline-flex;
-    color: var(--warning);
+  /* Two short of the usual gap: on the narrowest phone, what the longest row needs. */
+  .group > li.row-link > a {
+    gap: 10px;
+  }
+  .v {
+    margin-right: -4px;
+  }
+  /* Three maxes with their fractions are wider than the narrowest phone: a figure is never cut off. */
+  .group .s {
+    white-space: normal;
+  }
+  /* The value shares the label's line, so the one under has the whole width for its figures. */
+  .line {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .group :global(.ico-sm) {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    color: var(--ink-3);
   }
 </style>

@@ -1,14 +1,19 @@
+<script lang="ts" module>
+  import { NO_FILTER, type LibraryFilter } from '../../librarySearch';
+
+  /** What was searched for, kept here so that Back from an exercise finds it as it was. */
+  const view = $state<{ filter: LibraryFilter }>({ filter: { ...NO_FILTER } });
+</script>
+
 <script lang="ts">
   import musclesCsv from '../../../library/muscles.csv?raw';
   import { parseMuscles } from '../../../library/parse';
   import type { Exercise, LoadType } from '../../../model';
-  import PickSheet from '../../agora/PickSheet.svelte';
   import { app } from '../../app.svelte';
   import Button from '../../kit/Button.svelte';
-  import Chip from '../../kit/Chip.svelte';
   import EmptyState from '../../kit/EmptyState.svelte';
   import Icon from '../../kit/Icon.svelte';
-  import ScreenHeader from '../../kit/ScreenHeader.svelte';
+  import NavBar from '../../kit/NavBar.svelte';
   import Sheet from '../../kit/Sheet.svelte';
   import {
     canCreate,
@@ -16,291 +21,297 @@
     isFiltered,
     LIFT_FILTERS,
     muscleLine,
-    NO_FILTER,
     TIER_DETAIL,
     TIER_FILTERS,
     TIER_LABEL,
-    type LibraryFilter,
   } from '../../librarySearch';
-  import { routeHash } from '../../route';
+  import { openMenu, type MenuItem } from '../../overlays.svelte';
 
   /**
-   * The exercise library: search it, narrow it by base lift, tier and muscle,
-   * open an exercise to see it and change it, or create one it lacks.
+   * The exercise library: search it, narrow it by the lift served, the muscle
+   * and the kind, open an exercise to see it, change it or go to its history,
+   * or make one the library lacks.
    */
 
   const muscles = parseMuscles(musclesCsv);
   const muscleNames = new Map(muscles.map((m) => [m.id, m.name]));
+  const MUSCLE_FILTERS = muscles.map((m) => ({ value: m.id, label: m.name }));
 
-  let filter = $state<LibraryFilter>({ ...NO_FILTER });
-  let picker = $state<'lift' | 'tier' | 'muscle' | null>(null);
-  let shown = $state<Exercise | null>(null);
-
+  const filter = $derived(view.filter);
   const results = $derived(filterLibrary(app.library, filter));
   const typed = $derived(filter.query.trim());
-  const offerCreate = $derived(canCreate(app.library, filter.query));
+  const offerCreate = $derived(typed !== '' && canCreate(app.library, filter.query));
+  const narrowed = $derived(isFiltered(filter));
 
-  const liftLabel = $derived(LIFT_FILTERS.find((o) => o.value === filter.lift)?.label ?? 'Lift');
-  const tierLabel = $derived(TIER_FILTERS.find((o) => o.value === filter.tier)?.label ?? 'Tier');
-  const muscleLabel = $derived(filter.muscle ? (muscleNames.get(filter.muscle) ?? '') : 'Muscle');
+  type Choices = readonly { value: string; label: string }[];
+  const chips = $derived([
+    { key: 'lift', name: 'Lift', any: 'Any lift', options: LIFT_FILTERS as Choices },
+    { key: 'muscle', name: 'Muscle', any: 'Any muscle', options: MUSCLE_FILTERS as Choices },
+    { key: 'tier', name: 'Kind', any: 'Any kind', options: TIER_FILTERS as Choices },
+  ] as const);
+
+  function choose(event: MouseEvent, chip: (typeof chips)[number]): void {
+    const set = (value: string | null) =>
+      (view.filter = { ...view.filter, [chip.key]: value } as LibraryFilter);
+    const now = filter[chip.key];
+    const item = (label: string, value: string | null): MenuItem => ({
+      label,
+      checked: now === value,
+      onselect: () => set(value),
+    });
+    openMenu(event.currentTarget as Element, [
+      [item(chip.any, null)],
+      chip.options.map((o) => item(o.label, o.value)),
+    ]);
+  }
+  const labelOf = (chip: (typeof chips)[number]) =>
+    chip.options.find((o) => o.value === filter[chip.key])?.label ?? chip.name;
+
+  const clear = () => (view.filter = { ...NO_FILTER });
+
+  /** The exercise in the sheet, held while the sheet slides away. */
+  let shown = $state.raw<Exercise | null>(null);
+  let open = $state(false);
 
   const LOAD: Record<LoadType, string> = {
-    external: 'a weight',
-    bw_plus: 'bodyweight plus a weight',
-    none: 'nothing: timed',
+    external: 'A weight',
+    bw_plus: 'Bodyweight plus a weight',
+    none: 'Nothing, it is timed',
   };
-
   const names = (ids: string[]) => ids.map((m) => muscleNames.get(m) ?? m).join(', ');
+  const lift = (e: Exercise) =>
+    LIFT_FILTERS.find((o) => o.value === e.base_lift)?.label ?? 'No competition lift';
+  const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+  function show(exercise: Exercise): void {
+    shown = exercise;
+    open = true;
+  }
   function change(exercise: Exercise): void {
-    shown = null;
+    open = false;
     app.editing = exercise;
   }
-
   function history(exercise: Exercise): void {
-    shown = null;
+    open = false;
     app.openExercise(exercise);
   }
 </script>
 
-<ScreenHeader
-  title="Library"
-  meta="{app.library.length} exercises"
-  back={{ href: routeHash({ name: 'more', page: null }) }}
-/>
+<NavBar title="Library" back={{ onclick: () => app.back({ name: 'more', page: null }) }}>
+  {#snippet actions()}
+    <button
+      class="icon-btn icon-btn-glass"
+      aria-label="New exercise"
+      onclick={() => app.startCreating('')}><Icon name="plus" /></button
+    >
+  {/snippet}
+</NavBar>
 
-<label class="search">
-  <Icon name="search" />
+<div class="search">
+  <Icon name="search" size={20} />
   <input
-    bind:value={filter.query}
-    placeholder="Search exercises"
+    type="search"
+    bind:value={view.filter.query}
+    placeholder="Search {app.library.length} exercises"
     aria-label="Search exercises"
     autocapitalize="off"
     autocomplete="off"
+    autocorrect="off"
+    spellcheck="false"
     enterkeyhint="search"
   />
-</label>
-
-<div class="new">
-  <Button variant="quiet" onclick={() => app.startCreating('')}>+ New exercise</Button>
 </div>
 
-<div class="chips" role="group" aria-label="Filters">
-  <Chip
-    chevron
-    pressed={filter.lift !== null}
-    label="lift"
-    onclick={() => (picker = 'lift')}
-    onclear={() => (filter.lift = null)}>{liftLabel}</Chip
-  >
-  <Chip
-    chevron
-    pressed={filter.tier !== null}
-    label="tier"
-    onclick={() => (picker = 'tier')}
-    onclear={() => (filter.tier = null)}>{tierLabel}</Chip
-  >
-  <Chip
-    chevron
-    pressed={filter.muscle !== null}
-    label="muscle"
-    onclick={() => (picker = 'muscle')}
-    onclear={() => (filter.muscle = null)}>{muscleLabel}</Chip
-  >
+<div class="filters" role="group" aria-label="Filters">
+  {#each chips as chip (chip.key)}
+    <button
+      class="chip"
+      aria-haspopup="menu"
+      aria-pressed={filter[chip.key] !== null}
+      aria-label={filter[chip.key] === null ? chip.name : `${chip.name}, ${labelOf(chip)}`}
+      onclick={(e) => choose(e, chip)}>{labelOf(chip)}<Icon name="down" size={14} /></button
+    >
+  {/each}
 </div>
 
-{#if results.length === 0}
-  {#if typed && offerCreate}
-    <EmptyState
-      title="Nothing called “{typed}”"
-      line="Check the spelling, or create it."
-      action={{ label: `Create “${typed}”`, onclick: () => app.startCreating(typed) }}
-    />
-  {:else}
-    <EmptyState
-      title="No exercise matches"
-      line="Loosen a filter to see more."
-      action={isFiltered(filter)
-        ? { label: 'Clear filters', onclick: () => (filter = { ...NO_FILTER }) }
-        : undefined}
-    />
-  {/if}
-{:else}
-  <ul class="group">
-    {#each results as exercise (exercise.id)}
-      <li class="row-link">
-        <button onclick={() => (shown = exercise)}>
-          <span class="grow">
-            <span class="t">{exercise.name}</span>
-            <span class="s">{muscleLine(exercise, muscleNames)}</span>
-          </span>
-          <span class="tier">{TIER_LABEL[exercise.tier]}</span>
-        </button>
-      </li>
-    {/each}
-    {#if typed && offerCreate}
-      <li class="row-link">
-        <button onclick={() => app.startCreating(typed)}>
-          <span class="grow t create">+ Create “{typed}”</span>
-        </button>
-      </li>
-    {/if}
+{#if offerCreate}
+  <ul class="group create">
+    <li class="row-link">
+      <button onclick={() => app.startCreating(typed)}
+        ><span class="act"><Icon name="plus" size={20} /></span><span class="grow act"
+          >New exercise “{typed}”</span
+        ></button
+      >
+    </li>
   </ul>
 {/if}
 
-<PickSheet
-  open={picker === 'lift'}
-  title="Base lift"
-  anyLabel="Any lift"
-  options={LIFT_FILTERS}
-  value={filter.lift}
-  onpick={(value) => {
-    filter.lift = value;
-    picker = null;
-  }}
-  onclose={() => (picker = null)}
-/>
-<PickSheet
-  open={picker === 'tier'}
-  title="Tier"
-  anyLabel="Any tier"
-  options={TIER_FILTERS}
-  value={filter.tier}
-  onpick={(value) => {
-    filter.tier = value;
-    picker = null;
-  }}
-  onclose={() => (picker = null)}
-/>
-<PickSheet
-  open={picker === 'muscle'}
-  title="Muscle"
-  anyLabel="Any muscle"
-  options={muscles.map((m) => ({ value: m.id, label: m.name }))}
-  value={filter.muscle}
-  onpick={(value) => {
-    filter.muscle = value;
-    picker = null;
-  }}
-  onclose={() => (picker = null)}
-/>
-
-<Sheet open={shown !== null} onclose={() => (shown = null)} label={shown?.name ?? 'Exercise'}>
-  {#if shown}
-    <div class="detail">
-      <div class="head">
-        <h2>{shown.name}</h2>
-        <span class="tier">{TIER_DETAIL[shown.tier]}</span>
-      </div>
-      <dl>
-        <dt class="caps">Serves</dt>
-        <dd>{shown.base_lift ?? 'no competition lift'}</dd>
-        <dt class="caps">Primary</dt>
-        <dd>{names(shown.muscles.primary)}</dd>
-        {#if shown.muscles.aux.length}
-          <dt class="caps">Auxiliary</dt>
-          <dd>{names(shown.muscles.aux)}</dd>
-        {/if}
-        <dt class="caps">Loaded by</dt>
-        <dd>
-          {LOAD[shown.load_type]}, usually in {shown.default_unit}{shown.unilateral
-            ? ', one side at a time'
-            : ''}
-        </dd>
-      </dl>
-      <Button variant="quiet" full bench onclick={() => change(shown!)}>Change this exercise</Button
-      >
-      <p class="meta note">
-        It is saved on this phone at once, and a proposal to change it in the shared library opens
-        on github.com for you to submit.
+{#if results.length === 0}
+  <EmptyState
+    title="No exercise matches"
+    line={offerCreate ? 'Check the spelling, or make it.' : 'Fewer filters show more.'}
+    action={{ label: 'Show all exercises', onclick: clear }}
+  />
+{:else}
+  {#if narrowed}
+    <div class="found">
+      <p class="meta" role="status">
+        {results.length}
+        {results.length === 1 ? 'exercise' : 'exercises'}
       </p>
-      <Button variant="link" onclick={() => history(shown!)}>See its history</Button>
+      <Button variant="link" onclick={clear}>Show all</Button>
+    </div>
+  {/if}
+  <ul class="group">
+    {#each results as exercise (exercise.id)}
+      <li class="row-link">
+        <button onclick={() => show(exercise)}>
+          <span class="grow">
+            <span class="t">{exercise.name}</span>
+            <span class="s">{capital(muscleLine(exercise, muscleNames))}</span>
+          </span>
+          <span class="v kind">{TIER_LABEL[exercise.tier]}</span>
+        </button>
+      </li>
+    {/each}
+  </ul>
+{/if}
+
+<Sheet {open} onclose={() => (open = false)} label={shown?.name ?? 'Exercise'}>
+  {#if shown}
+    {@const exercise = shown}
+    <div class="detail">
+      <dl class="group facts">
+        <div>
+          <dt>Serves</dt>
+          <dd>{lift(exercise)}</dd>
+        </div>
+        <div>
+          <dt>Kind</dt>
+          <dd>{TIER_DETAIL[exercise.tier]}</dd>
+        </div>
+        <div>
+          <dt>Loaded by</dt>
+          <dd>
+            {LOAD[exercise.load_type]}{exercise.load_type === 'none'
+              ? ''
+              : `, in ${exercise.default_unit}`}
+          </dd>
+        </div>
+        {#if exercise.unilateral}
+          <div>
+            <dt>Sides</dt>
+            <dd>One at a time</dd>
+          </div>
+        {/if}
+        <div>
+          <dt>Primary muscles</dt>
+          <dd>{names(exercise.muscles.primary)}</dd>
+        </div>
+        {#if exercise.muscles.aux.length}
+          <div>
+            <dt>Secondary muscles</dt>
+            <dd>{names(exercise.muscles.aux)}</dd>
+          </div>
+        {/if}
+      </dl>
+
+      <ul class="group acts">
+        <li class="row-link">
+          <button onclick={() => history(exercise)}
+            ><span class="act"><Icon name="clock" size={22} /></span><span class="grow"
+              >History</span
+            ><Icon name="chev" size="sm" /></button
+          >
+        </li>
+        <li class="row-link">
+          <button onclick={() => change(exercise)}
+            ><span class="act"><Icon name="edit" size={22} /></span><span class="grow"
+              >Change exercise</span
+            ></button
+          >
+        </li>
+      </ul>
+      <p class="group-foot">A change is saved here and opens a proposal on github.com.</p>
     </div>
   {/if}
 </Sheet>
 
 <style>
   .search {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    margin: var(--space-2) var(--gutter) var(--space-1);
-    border-bottom: var(--hairline) solid var(--line-strong);
-    color: var(--muted);
+    position: relative;
+    margin: var(--space-2) var(--gutter) 0;
   }
-
-  .search:focus-within {
-    border-bottom: var(--stroke-strong) solid var(--accent);
-  }
-
-  .search input {
-    flex: 1;
-    border: 0;
-    color: var(--ink);
-  }
-
-  .new {
-    margin: 0 var(--gutter) var(--space-2);
-  }
-
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-    margin: var(--space-2) var(--gutter) var(--space-3);
-  }
-
-  .tier {
-    flex: none;
-    padding: 2px 7px;
-    border: var(--hairline) solid var(--line-strong);
-    border-radius: var(--radius-pill);
-    font: var(--fw-display) 0.59375rem / 1.4 var(--font-display);
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+  .search :global(.ico) {
+    position: absolute;
+    top: 12px;
+    left: 14px;
     color: var(--ink-2);
+    pointer-events: none;
+  }
+  input {
+    width: 100%;
+    padding-left: 42px;
+    border-radius: var(--radius-pill);
   }
 
-  .create {
-    color: var(--accent);
+  /* One line: a long muscle's name scrolls it rather than breaking it. */
+  .filters {
+    display: flex;
+    gap: var(--space-2);
+    overflow-x: auto;
+    margin: var(--space-3) 0 var(--space-4);
+    padding: 0 var(--gutter);
+    scrollbar-width: none;
+  }
+  .chip {
+    flex: none;
   }
 
-  .detail {
-    display: grid;
-    gap: var(--space-3);
-    padding-top: var(--space-2);
-  }
-
-  .head {
+  .found {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-3);
+    margin: calc(-1 * var(--space-2)) var(--space-3) var(--space-1) var(--gutter-text);
   }
 
-  h2 {
-    font: var(--fw-display) var(--fs-name) / var(--lh-snug) var(--font-display);
-    letter-spacing: var(--ls-name);
-    text-transform: uppercase;
+  .create {
+    margin-bottom: var(--space-4);
   }
 
-  dl {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: var(--space-2) var(--space-4);
-    margin: 0;
+  .kind {
+    font-size: 14px;
   }
 
+  .facts > div {
+    position: relative;
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-5);
+    padding: 14px var(--space-4);
+  }
+  .facts > div + div::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: var(--space-4);
+    border-top: var(--hairline) solid var(--line);
+  }
   dt {
-    padding-top: 4px;
-    color: var(--ink-2);
+    flex: none;
   }
-
   dd {
     margin: 0;
+    color: var(--ink-2);
+    text-align: right;
+    text-wrap: balance;
   }
 
-  .note {
-    margin: 0;
+  .acts {
+    margin-top: var(--space-4);
+  }
+  .acts :global(.ico-sm) {
+    color: var(--ink-3);
   }
 </style>

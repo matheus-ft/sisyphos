@@ -18,28 +18,20 @@
     onclose: () => void;
   }
   let { open, title, options, value, anyLabel, onpick, onclose }: Props = $props();
+
+  const rows = $derived([{ value: null, label: anyLabel, line: undefined }, ...options]);
 </script>
 
 <Sheet {open} {onclose} label={title}>
-  <h2 class="caps title">{title}</h2>
-  <ul class="group list">
-    <li class="row-link">
-      <button aria-pressed={value === null} onclick={() => onpick(null)}>
-        <span class="grow t">{anyLabel}</span>
-        {#if value === null}<span class="mark"><Icon name="check" size="sm" stroke={2.4} /></span
-          >{/if}
-      </button>
-    </li>
-    {#each options as option (option.value)}
+  <ul class="group">
+    {#each rows as row (row.value)}
       <li class="row-link">
-        <button aria-pressed={option.value === value} onclick={() => onpick(option.value)}>
+        <button aria-pressed={row.value === value} onclick={() => onpick(row.value)}>
           <span class="grow">
-            <span class="t">{option.label}</span>
-            {#if option.line}<span class="s">{option.line}</span>{/if}
+            <span class="t">{row.label}</span>
+            {#if row.line}<span class="s">{row.line}</span>{/if}
           </span>
-          {#if option.value === value}
-            <span class="mark"><Icon name="check" size="sm" stroke={2.4} /></span>
-          {/if}
+          {#if row.value === value}<span class="act"><Icon name="check" size={20} /></span>{/if}
         </button>
       </li>
     {/each}
@@ -47,17 +39,7 @@
 </Sheet>
 
 <style>
-  .title {
-    margin: var(--space-2) 0 var(--space-3);
-    color: var(--ink-2);
-  }
-
-  .list {
-    margin: 0;
-  }
-
-  .mark {
+  .act {
     display: inline-flex;
-    color: var(--ink);
   }
 </style>

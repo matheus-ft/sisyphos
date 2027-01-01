@@ -3,7 +3,6 @@ import type {
   Exercise,
   ExerciseInstance,
   Id,
-  LoadUnit,
   PerformedSet,
   Session,
 } from '../../model';
@@ -16,17 +15,15 @@ import {
   restClock,
   restTargetS,
   type NextSet,
-  type NextSetContext,
   type RestState,
-  nextSetText,
 } from '../rest';
-import { amountOf, editSet, formatSet, type SetEdit } from '../session';
+import { formatSet, planSet } from '../session';
 import type { Suggestion } from '../suggest';
 
 /**
  * What happens around saving a set: the toast and its undo, the rest it starts
- * and what the takeover is told, the boulder's readout, the suggested weight
- * put into the pending sets, the weigh-in offer. Pure; SessionView wires it.
+ * and what comes after it, the boulder's readout, the weigh-in offer. Pure;
+ * SessionView and live.svelte.ts wire it.
  */
 
 // --- what came before ---------------------------------------------------------------
@@ -113,9 +110,41 @@ export function undoSet(
   return now ? restoreSet(now, instanceId, before) : null;
 }
 
+// --- the suggested weight -----------------------------------------------------------
+
+/**
+ * The working sets still to do that the plan asks the same of as `like`, in
+ * order: a weight suggested for a top set says nothing about its back-offs.
+ */
+export function setsLeft(instance: ExerciseInstance, like: PerformedSet): PerformedSet[] {
+  const asked = (set: PerformedSet) => {
+    const p = instance.prescribed.find((x) => x.id === set.prescribed_id);
+    return p ? JSON.stringify([p.reps, p.rpe, p.load]) : null;
+  };
+  return instance.performed.filter(
+    (s) => s.state === 'pending' && !s.is_warmup && asked(s) === asked(like),
+  );
+}
+
+/** The weight suggested for a set, on it and the sets left like it; their reps stay as they were, and none is done by it. */
+export function suggestToAll(
+  session: Session,
+  instanceId: Id,
+  like: PerformedSet,
+  s: Suggestion,
+): Session {
+  const instance = session.exercises.find((e) => e.id === instanceId);
+  if (!instance) return session;
+  return setsLeft(instance, like).reduce(
+    (next, set) =>
+      planSet(next, instanceId, set.id, { amount: s.load, unit: s.unit }, 'weight', s.unit),
+    session,
+  );
+}
+
 // --- the rest it starts -------------------------------------------------------------
 
-/** Kept for the tab, per session, so a reload between sets keeps counting. */
+/** Kept on the phone, per session, so a relaunch between sets keeps counting. */
 export const restKey = (sessionId: Id) => `${REST_STORAGE_KEY}.${sessionId}`;
 
 /** The target rest of an exercise now: its own, else its tier's (an unknown exercise rests like a low-spec one). */
@@ -181,13 +210,6 @@ export function restNextSet(session: Session, state: RestState): NextSet | null 
   return after ? nextPendingSet(session, after) : null;
 }
 
-/** "Bench press · set 2 of 4 done": what the takeover says the rest follows. */
-export function restContext(instance: ExerciseInstance, name: string): string {
-  const working = instance.performed.filter((s) => !s.is_warmup && s.state !== 'skipped');
-  const done = working.filter((s) => s.state === 'done').length;
-  return `${name} · set ${done} of ${working.length} done`;
-}
-
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
@@ -211,36 +233,6 @@ export function restReadout(startedAt: number, targetS: number, now: number): Re
   };
 }
 
-/** The takeover's "next set" card, from `nextSetText`'s one line: "Bench press · set 4 · 92.5 × 5 @ 8". */
-export function restNext(
-  next: NextSet | null,
-  exercise: Exercise | undefined,
-  ctx: NextSetContext,
-): { label: string; figures: string; exercise: string } | null {
-  if (!next) return null;
-  const name = exercise?.name ?? next.instance.exercise_id;
-  const text = nextSetText(
-    next,
-    exercise ?? { ...UNKNOWN, id: next.instance.exercise_id, name },
-    ctx,
-  );
-  const [label, ...figures] = text.slice(name.length + 3).split(' · ');
-  return {
-    label: label.charAt(0).toUpperCase() + label.slice(1),
-    figures: figures.join(' · ') || '—',
-    exercise: name,
-  };
-}
-
-const UNKNOWN: Omit<Exercise, 'id' | 'name'> = {
-  base_lift: null,
-  tier: 'low_spec',
-  unilateral: false,
-  load_type: 'external',
-  default_unit: 'kg',
-  muscles: { primary: [], aux: [] },
-};
-
 // --- the boulder --------------------------------------------------------------------
 
 export interface Climb {
@@ -258,56 +250,6 @@ export interface Climb {
 export function climb(session: Session, others: Session[]): Climb {
   const b = boulderProgress(session, others, { finished: session.ended_at !== null });
   return { fraction: b.fraction, done: b.done, of: Math.max(b.target, b.done) };
-}
-
-// --- the suggested weight -----------------------------------------------------------
-
-/** Whether the chip has something to say: a pending working set that does not hold that load yet. */
-export function suggestionShows(instance: ExerciseInstance, s: Suggestion | null): boolean {
-  if (!s) return false;
-  return instance.performed.some(
-    (x) => x.state === 'pending' && !x.is_warmup && amountOf(x) !== s.load,
-  );
-}
-
-/** The suggested weight written into every pending working set of an exercise; reps and RPE stay as they were. */
-export function applySuggestion(session: Session, instanceId: Id, s: Suggestion): Session {
-  const instance = session.exercises.find((e) => e.id === instanceId);
-  if (!instance) return session;
-  const edit: SetEdit = { amount: s.load, unit: s.unit };
-  return instance.performed
-    .filter((x) => x.state === 'pending' && !x.is_warmup)
-    .reduce((next, x) => editSet(next, instanceId, x.id, edit, 'weight', s.unit), session);
-}
-
-// --- units picked for the session ---------------------------------------------------
-
-/**
- * The unit the lifter last picked for each exercise in a session, by exercise
- * id. An empty set holds no load to carry a unit, so the pick is kept here, in
- * the tab's sessionStorage beside the rest, until a number typed in that unit
- * puts it into the log.
- */
-export const unitsKey = (sessionId: Id) => `sisyphos.units.${sessionId}`;
-
-const UNITS: readonly LoadUnit[] = ['kg', 'lb', 'pins'];
-
-/** The picks kept for a session; junk, and anything that is not a unit, reads as none. */
-export function parseUnits(text: string | null | undefined): Map<string, LoadUnit> {
-  if (!text) return new Map();
-  try {
-    const raw: unknown = JSON.parse(text);
-    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return new Map();
-    return new Map(
-      Object.entries(raw).filter((e): e is [string, LoadUnit] => UNITS.includes(e[1])),
-    );
-  } catch {
-    return new Map();
-  }
-}
-
-export function serializeUnits(units: ReadonlyMap<string, LoadUnit>): string {
-  return JSON.stringify(Object.fromEntries(units));
 }
 
 // --- the weigh-in -------------------------------------------------------------------

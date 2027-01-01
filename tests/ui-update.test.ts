@@ -3,15 +3,20 @@ import { CHECK_EVERY_MS, onTakeover, showUpdateNotice } from '../src/ui/update';
 
 describe('when another tab takes the new version', () => {
   it('reloads the tab where Reload was tapped, even mid-session', () => {
-    expect(onTakeover({ tapped: true, inSession: true })).toBe('reload');
+    expect(onTakeover({ tapped: true, inSession: true, hidden: false })).toBe('reload');
   });
 
-  it('reloads an idle tab', () => {
-    expect(onTakeover({ tapped: false, inSession: false })).toBe('reload');
+  it('reloads an idle tab out of sight', () => {
+    expect(onTakeover({ tapped: false, inSession: false, hidden: true })).toBe('reload');
+  });
+
+  it('leaves a tab on screen alone, since it may hold a half-filled form', () => {
+    expect(onTakeover({ tapped: false, inSession: false, hidden: false })).toBe('wait');
   });
 
   it('leaves a tab with a live session alone, to be offered the update after', () => {
-    expect(onTakeover({ tapped: false, inSession: true })).toBe('wait');
+    expect(onTakeover({ tapped: false, inSession: true, hidden: false })).toBe('wait');
+    expect(onTakeover({ tapped: false, inSession: true, hidden: true })).toBe('wait');
   });
 });
 

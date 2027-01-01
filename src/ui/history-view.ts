@@ -1,5 +1,5 @@
-import type { Exercise, Id, IsoDate, PerformedSet, PersonalRecord, Session } from '../model';
-import { MONTH_NAMES } from '../metrics/dates';
+import type { Exercise, Id, IsoDate, PerformedSet, Session, Tier } from '../model';
+import { addDays, MONTH_NAMES, weekStart } from '../metrics/dates';
 import { compareSessions } from '../metrics/flatten';
 import type { RecordEvent } from '../metrics/records';
 import {
@@ -14,8 +14,8 @@ import { formatSet } from './session';
 
 /**
  * The words and choices of the History screens that history.ts leaves out: the
- * filter's picker, the row and week lines, which session a tapped day opens,
- * and one exercise's own history.
+ * filter's exercises, the row and week lines, what a tapped day does, and one
+ * exercise's own history.
  */
 
 // --- the exercise filter ------------------------------------------------------------
@@ -29,22 +29,125 @@ export function exercisesInLog(
   return library.filter((e) => seen.has(e.id)).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Every word of the query appears in the name, in any order and any case. */
-export function matchExercises(list: readonly Exercise[], query: string): Exercise[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [...list];
-  return list.filter((e) => {
-    const name = e.name.toLowerCase();
-    return words.every((w) => name.includes(w));
-  });
-}
-
 // --- the list -----------------------------------------------------------------------
 
-/** "Squat, bench, Romanian deadlift", in session order. */
-export function exerciseSummary(session: Session, names: ReadonlyMap<string, string>): string {
-  const list = session.exercises.map((e) => names.get(e.exercise_id) ?? e.exercise_id);
-  return list.length ? list.join(', ') : 'No exercises';
+const month = (date: IsoDate) => MONTH_NAMES[Number(date.slice(5, 7)) - 1];
+const day = (date: IsoDate) => Number(date.slice(8));
+
+/** "This week", "Last week", "15 to 21 December", "28 Sep to 4 Oct", with the year when it is not this one. */
+export function weekLabel(start: IsoDate, today: IsoDate): string {
+  const now = weekStart(today);
+  if (start === now) return 'This week';
+  if (start === addDays(now, -7)) return 'Last week';
+  if (start === addDays(now, 7)) return 'Next week';
+  const end = addDays(start, 6);
+  const span =
+    start.slice(0, 7) === end.slice(0, 7)
+      ? `${day(start)} to ${day(end)} ${month(end)}`
+      : `${day(start)} ${month(start).slice(0, 3)} to ${day(end)} ${month(end).slice(0, 3)}`;
+  return end.slice(0, 4) === today.slice(0, 4) ? span : `${span} ${end.slice(0, 4)}`;
+}
+
+/** The nearer an exercise is to the platform, the better it speaks for its lift. */
+const TIERS: readonly Tier[] = ['comp', 'high_spec', 'low_spec', 'acc'];
+
+/** "Bench", "Conventional": a platform lift needs no more, and a row has no room for it. */
+const shortName = (e: Exercise): string =>
+  e.tier === 'comp' ? e.name.replace(/ (Press|Deadlift)$/, '') : e.name;
+
+export interface LiftBest {
+  exerciseId: string;
+  name: string;
+  /** "142.5 × 5 @ 8" */
+  text: string;
+}
+
+/**
+ * What a session's row says was lifted: the best set of each competition lift
+ * it trained, from the exercise nearest to that lift. A session with none of
+ * them gives its first two exercises, as its name does.
+ */
+export function liftBests(
+  session: Session,
+  byId: ReadonlyMap<string, Exercise>,
+  bodyweightAt?: (date: IsoDate) => number | null,
+): LiftBest[] {
+  const trained = [...new Set(session.exercises.map((e) => e.exercise_id))].flatMap((id) => {
+    const exercise = byId.get(id);
+    const best = exercise && bestSetOf(session, exercise, bodyweightAt);
+    return best ? [{ exercise, best }] : [];
+  });
+  const byLift = new Map<string, (typeof trained)[number]>();
+  for (const t of trained) {
+    const lift = t.exercise.base_lift;
+    if (!lift) continue;
+    const held = byLift.get(lift);
+    if (!held || TIERS.indexOf(t.exercise.tier) < TIERS.indexOf(held.exercise.tier)) {
+      byLift.set(lift, t);
+    }
+  }
+  const shown = byLift.size > 0 ? [...byLift.values()] : trained.slice(0, 2);
+  return shown.map(({ exercise, best }) => ({
+    exerciseId: exercise.id,
+    name: shortName(exercise),
+    text: setText(best.set, exercise),
+  }));
+}
+
+/**
+ * The exercises a row does not name already, "Also Barbell Row, Plank"; with no
+ * best set yet, as on a plan, all of them by name. Null when there are none.
+ */
+export function otherExercises(
+  session: Session,
+  byId: ReadonlyMap<string, Exercise>,
+  bests: readonly LiftBest[],
+): string | null {
+  const ids = [...new Set(session.exercises.map((e) => e.exercise_id))];
+  // Without a main lift the session is called after its first two exercises (`sessionName`).
+  const inName = ids.some((id) => byId.get(id)?.base_lift) ? [] : ids.slice(0, 2);
+  const named = new Set([...inName, ...bests.map((b) => b.exerciseId)]);
+  const rest = ids.filter((id) => !named.has(id)).map((id) => byId.get(id)?.name ?? id);
+  if (rest.length === 0) return null;
+  return `${named.size > 0 ? 'Also ' : ''}${rest.join(', ')}`;
+}
+
+/** "18:30", when a session started, on the clock where it was lifted; null for a plan or one logged after the fact. */
+export function startClock(session: Session): string | null {
+  if (session.started_at === null || session.time_precision === 'date_only') return null;
+  return clockIn(session.tz).format(new Date(session.started_at));
+}
+
+const clocks = new Map<string, Intl.DateTimeFormat>();
+
+function clockIn(tz: string): Intl.DateTimeFormat {
+  const kept = clocks.get(tz);
+  if (kept) return kept;
+  const as = (timeZone?: string) =>
+    new Intl.DateTimeFormat('en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+      timeZone,
+    });
+  let clock: Intl.DateTimeFormat;
+  try {
+    clock = as(tz);
+  } catch {
+    clock = as(); // A zone this phone does not know.
+  }
+  clocks.set(tz, clock);
+  return clock;
+}
+
+/** How long a session took, "54 min", after its start, "18:30, 54 min", where a day holds several. */
+export function rowTime({ session, shared }: HistoryRow): string | null {
+  const minutes = session.ended_at === null ? null : sessionMinutes(session);
+  const parts = [
+    shared ? startClock(session) : null,
+    minutes === null ? null : formatMinutes(minutes),
+  ].filter((p) => p !== null);
+  return parts.length ? parts.join(', ') : null;
 }
 
 export const e1rmText = (kg: number): string => String(Math.round(kg));
@@ -65,20 +168,31 @@ function plannedSets(session: Session, exerciseId: string): number {
     .reduce((n, e) => n + e.performed.filter((s) => !s.is_warmup).length, 0);
 }
 
-/** The row's italic line when filtered: "4 sets · best", or for a plan "4 sets planned". */
+/** The row's second line when filtered: "4 sets, estimated max 118 kg", or for a plan "4 sets planned". */
 export function filteredLead(row: HistoryRow, exerciseId: string): string {
   if (row.planned) {
     const n = plannedSets(row.session, exerciseId);
     return n > 0 ? `${plural(n, 'set', 'sets')} planned` : 'Planned';
   }
-  return `${plural(exerciseSets(row.session, exerciseId), 'set', 'sets')} · best`;
+  const sets = plural(exerciseSets(row.session, exerciseId), 'set', 'sets');
+  return row.best?.e1rm != null ? `${sets}, estimated max ${e1rmText(row.best.e1rm)} kg` : sets;
 }
 
-/** The week header's summary: "3 sessions · 41 sets", or "best e1RM 112" when filtered. */
+/** What a session still needs said of it: "Under way, 3 sets open", "Planned", "2 sets left open"; null when nothing. */
+export function rowState(row: HistoryRow): string | null {
+  if (row.planned) return 'Planned';
+  const open = row.pendingSets > 0 ? plural(row.pendingSets, 'set', 'sets') : null;
+  if (row.session.started_at !== null && row.session.ended_at === null) {
+    return open ? `Under way, ${open} open` : 'Under way';
+  }
+  return open && `${open} left open`;
+}
+
+/** The week head's summary: "3 sessions, 41 sets", or "best 112 kg" when filtered. */
 export function weekSummary(week: HistoryWeek, filtered: boolean): string {
   const { sessions, planned, sets } = week.counts;
   const best = filtered ? Math.max(0, ...week.rows.map((r) => r.best?.e1rm ?? 0)) : 0;
-  if (best > 0) return `best e1RM ${e1rmText(best)}`;
+  if (best > 0) return `best ${e1rmText(best)} kg`;
   const done = sessions - planned;
   return [
     done > 0 ? plural(done, 'session', 'sessions') : null,
@@ -86,30 +200,7 @@ export function weekSummary(week: HistoryWeek, filtered: boolean): string {
     !filtered && sets > 0 ? plural(sets, 'set', 'sets') : null,
   ]
     .filter((p) => p !== null)
-    .join(' · ');
-}
-
-/** "18:30", when the session was started; null for a plan or one logged after the fact. */
-export function startClock(session: Session): string | null {
-  if (session.started_at === null || session.time_precision === 'date_only') return null;
-  return new Date(session.started_at).toLocaleTimeString('en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-/** "18:30 · 54 min": what tells two sessions of one day apart. */
-export function sessionWhen(session: Session, now: number = Date.now()): string {
-  const state =
-    session.started_at === null
-      ? 'planned'
-      : session.ended_at === null
-        ? 'in progress'
-        : (() => {
-            const minutes = sessionMinutes(session, now);
-            return minutes === null ? null : formatMinutes(minutes);
-          })();
-  return [startClock(session), state].filter((p) => p !== null).join(' · ');
+    .join(', ');
 }
 
 /**
@@ -130,13 +221,13 @@ export function recordMarks(
 
 // --- the calendar -------------------------------------------------------------------
 
-export type DayTap = { kind: 'none' } | { kind: 'open'; id: Id } | { kind: 'choose'; ids: Id[] };
+export type DayTap = { kind: 'none' } | { kind: 'open'; id: Id } | { kind: 'show'; ids: Id[] };
 
-/** One session opens at once; several are chosen from; an empty day does nothing. */
+/** One session opens at once; several are shown in the list below; an empty day does nothing. */
 export function dayTap(day: CalendarDay): DayTap {
   const ids = [...day.sessions, ...day.planned];
   if (ids.length === 0) return { kind: 'none' };
-  return ids.length === 1 ? { kind: 'open', id: ids[0] } : { kind: 'choose', ids };
+  return ids.length === 1 ? { kind: 'open', id: ids[0] } : { kind: 'show', ids };
 }
 
 /** What a screen reader hears for a day: "4 October, 2 sessions, record set". */
@@ -151,10 +242,16 @@ export function dayAria(day: CalendarDay, longDate: string): string {
 
 // --- one exercise's history ---------------------------------------------------------
 
+export interface VisitLine {
+  text: string;
+  /** Holds the best set of the visit: the one its estimated max came from, or the longest hold. */
+  best: boolean;
+}
+
 export interface ExerciseVisit {
   session: Session;
   /** Done working sets, consecutive identical ones folded: "140 × 5 @ 8 ×3". */
-  sets: string[];
+  sets: VisitLine[];
   warmups: number;
   best: BestSet | null;
 }
@@ -167,8 +264,21 @@ export interface ExerciseHistoryView {
   bestE1rm: { kg: number; date: IsoDate } | null;
   /** For timed work, which has no e1RM: the longest hold, as a clock, and when. */
   longest: { text: string; date: IsoDate } | null;
-  /** Rep counts that hold a record for this exercise: the Labours rows with a weight. */
-  records: number;
+}
+
+/** The first `count` visits of a history, still by month; a month's `visits` may be cut, its `total` is not. */
+export function newestVisits(
+  months: ExerciseHistoryView['months'],
+  count: number,
+): (ExerciseHistoryView['months'][number] & { total: number })[] {
+  const out: ReturnType<typeof newestVisits> = [];
+  let left = count;
+  for (const m of months) {
+    if (left <= 0) break;
+    out.push({ ...m, visits: m.visits.slice(0, left), total: m.visits.length });
+    left -= m.visits.length;
+  }
+  return out;
 }
 
 /** A hold as a clock, "0:45", so that 45 s and 1:00 read as one kind of figure in a list. */
@@ -180,21 +290,22 @@ function setText(set: PerformedSet, exercise: Exercise): string {
   return set.load?.kind === 'time' ? clock(set.load.seconds) : formatSet(set, exercise);
 }
 
-function fold(sets: PerformedSet[], exercise: Exercise): string[] {
-  const out: { text: string; n: number }[] = [];
+function fold(sets: PerformedSet[], exercise: Exercise, best: PerformedSet | null): VisitLine[] {
+  const out: { text: string; n: number; best: boolean }[] = [];
   for (const set of sets) {
     const text = setText(set, exercise);
     const last = out.at(-1);
-    if (last?.text === text) last.n += 1;
-    else out.push({ text, n: 1 });
+    if (last?.text === text) {
+      last.n += 1;
+      last.best ||= set === best;
+    } else out.push({ text, n: 1, best: set === best });
   }
-  return out.map(({ text, n }) => (n > 1 ? `${text} ×${n}` : text));
+  return out.map(({ text, n, best }) => ({ text: n > 1 ? `${text} ×${n}` : text, best }));
 }
 
 export function exerciseHistory(
   exercise: Exercise,
   sessions: readonly Session[],
-  book: readonly PersonalRecord[],
   bodyweightAt?: (date: IsoDate) => number | null,
 ): ExerciseHistoryView {
   const visits: ExerciseVisit[] = [];
@@ -207,7 +318,7 @@ export function exerciseHistory(
     const best = bestSetOf(session, exercise, bodyweightAt);
     visits.push({
       session,
-      sets: fold(working, exercise),
+      sets: fold(working, exercise, best?.set ?? null),
       warmups: performed.length - working.length,
       best: best && { ...best, text: setText(best.set, exercise) },
     });
@@ -219,8 +330,7 @@ export function exerciseHistory(
     const last = months.at(-1);
     if (last?.key === key) last.visits.push(visit);
     else {
-      const month = Number(key.slice(5)) - 1;
-      months.push({ key, label: `${MONTH_NAMES[month]} ${key.slice(0, 4)}`, visits: [visit] });
+      months.push({ key, label: `${month(key)} ${key.slice(0, 4)}`, visits: [visit] });
     }
   }
 
@@ -244,6 +354,5 @@ export function exerciseHistory(
     sessions: visits.length,
     bestE1rm,
     longest: longest && { text: clock(longest.seconds), date: longest.date },
-    records: book.filter((r) => r.exercise_id === exercise.id).length,
   };
 }

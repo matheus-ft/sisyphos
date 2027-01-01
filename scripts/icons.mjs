@@ -12,17 +12,16 @@ const outputs = [
   ['apple-touch-icon.png', 180],
 ];
 
-/** Undefined for the bundled Chromium; else the newest /opt/pw-browsers/chromium-* build. */
-function executablePath() {
-  if (existsSync(chromium.executablePath())) return undefined;
+/** The bundled Chromium; else the newest /opt/pw-browsers/chromium-* build; else the installed Chrome. */
+function browserToUse() {
+  if (existsSync(chromium.executablePath())) return {};
   const root = '/opt/pw-browsers';
   const dirs = existsSync(root) ? readdirSync(root).filter((d) => /^chromium-\d+$/.test(d)) : [];
   const dir = dirs.sort().pop();
-  if (!dir) throw new Error('No Chromium found: run `npx playwright install chromium`.');
-  return `${root}/${dir}/chrome-linux/chrome`;
+  return dir ? { executablePath: `${root}/${dir}/chrome-linux/chrome` } : { channel: 'chrome' };
 }
 
-const browser = await chromium.launch({ executablePath: executablePath() });
+const browser = await chromium.launch(browserToUse());
 try {
   for (const [name, size] of outputs) {
     const page = await browser.newPage({ viewport: { width: size, height: size } });

@@ -4,7 +4,8 @@
   /**
    * The boulder as a sync spinner: the stone turning once every 1.2 seconds.
    * It is a hint that something is happening, so reduced motion simply holds it
-   * still, next to the words that say so.
+   * still, next to the words that say so. It takes the colour of those words; its
+   * lines are cut down to `--under`, the card unless the owner says otherwise.
    */
   interface Props {
     size?: number;
@@ -13,9 +14,15 @@
 </script>
 
 <svg class="stone" viewBox="-1.15 -1.15 2.3 2.3" width={size} height={size} aria-hidden="true">
-  <path d={STONE_PATH} fill="var(--figure)" />
+  <path d={STONE_PATH} fill="currentColor" />
   {#each STONE_INCISIONS as d (d)}
-    <path {d} fill="none" stroke="var(--ground)" stroke-width="0.09" stroke-linecap="round" />
+    <path
+      {d}
+      fill="none"
+      stroke="var(--under, var(--surface))"
+      stroke-width="0.09"
+      stroke-linecap="round"
+    />
   {/each}
 </svg>
 

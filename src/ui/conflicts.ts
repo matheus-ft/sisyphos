@@ -2,10 +2,12 @@ import type { LibraryConflict } from '../library/assemble';
 import type { ConflictRecord, Exercise, Meet, Session, TableRow, Template } from '../model';
 import type { ConflictChoice } from '../storage/log';
 import { classify } from '../storage/paths';
-import { longDate } from './format';
+import { longDate, programLabel } from './format';
 import { LIFTS, kgText } from './lifter';
 import { LIFT_NAMES } from './meets';
+import { TIER_DETAIL } from './librarySearch';
 import { formatSet } from './session';
+import { formatRange } from './template';
 
 /**
  * A conflict as the resolution screen shows it: what it is about, and both
@@ -26,12 +28,21 @@ export interface ConflictView {
   line: string;
   /** The two versions as the card draws them, this device's first. */
   sides: ConflictSide[];
+  /** How many lines both versions hold alike, which the screen folds away. */
+  alike: number;
 }
 
 /** A run of text in a line, marked when it is what differs from the other version. */
 export interface Span {
   text: string;
   changed: boolean;
+}
+
+/** One line of a version, beside the other's. */
+export interface SideLine {
+  spans: Span[];
+  /** `same` in both; `changed` between them; `missing` here, the other version's line said as absent. */
+  state: 'same' | 'changed' | 'missing';
 }
 
 /** One version of a conflicted record, ready to draw and to keep. */
@@ -42,8 +53,10 @@ export interface ConflictSide {
   when: string | null;
   /** The `resolveConflict` choice that keeps this version. */
   choice: ConflictChoice;
+  /** This version is that the record was deleted. */
+  deleted: boolean;
   /** Each line as runs of words, with the ones that differ marked. */
-  lines: Span[][];
+  lines: SideLine[];
 }
 
 /** Which device is this one, and what the lifter calls it. */
@@ -165,25 +178,32 @@ function spansOf(parts: string[], marked: boolean[]): Span[] {
 }
 
 /**
- * The rows of a line diff as one line of spans per version. A line the other
- * version lacks is marked whole; a line it has too is marked word by word. A
- * cell a version lacks draws nothing.
+ * The rows of a line diff as one line per version. A line both have is marked
+ * word by word; one the other version lacks is marked whole, and stands in the
+ * other as `missing`, so its absence is said and not left to be noticed.
  */
-export function markedLines(rows: readonly DiffRow[]): { current: Span[][]; saved: Span[][] } {
-  const current: Span[][] = [];
-  const saved: Span[][] = [];
+export function markedLines(rows: readonly DiffRow[]): { current: SideLine[]; saved: SideLine[] } {
+  const current: SideLine[] = [];
+  const saved: SideLine[] = [];
+  const line = (state: SideLine['state'], ...spans: Span[]): SideLine => ({ spans, state });
   for (const row of rows) {
     if (row.same) {
-      current.push([{ text: row.current ?? '', changed: false }]);
-      saved.push([{ text: row.saved ?? '', changed: false }]);
+      const spans = { text: row.current ?? '', changed: false };
+      current.push(line('same', spans));
+      saved.push(line('same', spans));
       continue;
     }
     const pair = diffWords(row.current ?? '', row.saved ?? '');
-    if (row.current !== null) current.push(pair.a);
-    if (row.saved !== null) saved.push(pair.b);
+    const absent = (text: string | null) => line('missing', { text: text ?? '', changed: false });
+    current.push(row.current === null ? absent(row.saved) : line('changed', ...pair.a));
+    saved.push(row.saved === null ? absent(row.current) : line('changed', ...pair.b));
   }
   return { current, saved };
 }
+
+/** A version against a deletion: there is nothing to compare, so nothing is marked. */
+const whole = (lines: readonly string[]): SideLine[] =>
+  lines.map((text) => ({ spans: [{ text, changed: false }], state: 'changed' }));
 
 type Version = Session | Template | Meet | TableRow | null;
 
@@ -292,7 +312,10 @@ export function describeConflict(
   const currentLines = linesOf(current, names, record.key);
   const savedLines = linesOf(record.version, names, record.key);
   const diff = diffLines(currentLines, savedLines);
-  const spans = markedLines(diff);
+  const deleted = current === null || record.version === null;
+  const spans = deleted
+    ? { current: whole(currentLines), saved: whole(savedLines) }
+    : markedLines(diff);
 
   const savedBy = deviceLabel(record.device_id, device);
   // A table row does not say who wrote it: with the saved one named, the log's is the other.
@@ -304,8 +327,20 @@ export function describeConflict(
         ? deviceLabel(device.id, device)
         : 'Another device';
   const sides: ConflictSide[] = [
-    { device: currentBy, when: whenOf(current), choice: 'keep_log', lines: spans.current },
-    { device: savedBy, when: whenOf(record.version), choice: 'use_saved', lines: spans.saved },
+    {
+      device: currentBy,
+      when: whenOf(current),
+      choice: 'keep_log',
+      deleted: current === null,
+      lines: spans.current,
+    },
+    {
+      device: savedBy,
+      when: whenOf(record.version),
+      choice: 'use_saved',
+      deleted: record.version === null,
+      lines: spans.saved,
+    },
   ];
   // This device's version first, so it is the top card.
   if (sides[0].device === 'Another device' && sides[1].device !== 'Another device') sides.reverse();
@@ -318,6 +353,7 @@ export function describeConflict(
     diff,
     ...wording(kind, record, current, names),
     sides,
+    alike: deleted ? 0 : diff.filter((row) => row.same).length,
   };
 }
 
@@ -326,22 +362,32 @@ export interface LibraryConflictView {
   id: string;
   title: string;
   line: string;
-  sides: { label: string; lines: Span[][]; keepMine: boolean }[];
+  sides: { label: string; lines: SideLine[]; keepMine: boolean }[];
+  alike: number;
 }
 
+const LOADED_BY: Record<Exercise['load_type'], string> = {
+  external: 'a weight',
+  bw_plus: 'bodyweight plus a weight',
+  none: 'nothing, it is timed',
+};
+
 function exerciseLines(e: Exercise): string[] {
-  const aux = e.muscles.aux.length ? ` + ${e.muscles.aux.join('/')}` : '';
+  const muscles = (ids: string[]) => ids.map((id) => id.replaceAll('_', ' ')).join(', ');
   return [
-    e.name,
-    `${e.tier.replace('_', ' ')}, ${e.base_lift ?? 'no lift'}`,
-    `${e.muscles.primary.join('/')}${aux}`,
+    `Name: ${e.name}`,
+    `Kind: ${TIER_DETAIL[e.tier].toLowerCase()}`,
+    `Serves: ${e.base_lift ?? 'no competition lift'}`,
+    `Loaded by: ${LOADED_BY[e.load_type]}, in ${e.default_unit}`,
+    ...(e.unilateral ? ['One side at a time'] : []),
+    `Primary muscles: ${muscles(e.muscles.primary)}`,
+    ...(e.muscles.aux.length ? [`Secondary muscles: ${muscles(e.muscles.aux)}`] : []),
   ];
 }
 
 export function describeLibraryConflict(conflict: LibraryConflict): LibraryConflictView {
-  const spans = markedLines(
-    diffLines(exerciseLines(conflict.shipped), exerciseLines(conflict.addition)),
-  );
+  const diff = diffLines(exerciseLines(conflict.shipped), exerciseLines(conflict.addition));
+  const spans = markedLines(diff);
   return {
     id: conflict.id,
     title: 'Two versions of one exercise',
@@ -350,6 +396,7 @@ export function describeLibraryConflict(conflict: LibraryConflict): LibraryConfl
       { label: 'In the app', lines: spans.current, keepMine: false },
       { label: 'Yours', lines: spans.saved, keepMine: true },
     ],
+    alike: diff.filter((row) => row.same).length,
   };
 }
 
@@ -375,6 +422,30 @@ export function keptMessage(device: string): string {
   return `Kept the version from ${device === 'This phone' || device === 'Another device' ? device.toLowerCase() : device}`;
 }
 
+/** What is asked before a version is kept, since the other is then gone from the app. */
+export function keepQuestion(
+  side: Pick<ConflictSide, 'device' | 'deleted'>,
+  other: Pick<ConflictSide, 'device' | 'deleted'>,
+): { title: string; body: string; confirmLabel: string } {
+  const where = (device: string) =>
+    device === 'This phone' || device === 'Another device' ? device.toLowerCase() : device;
+  const after = 'on all your devices at the next sync. The app cannot undo this.';
+  if (side.deleted) {
+    return {
+      title: 'Keep it deleted?',
+      body: `The version from ${where(other.device)} is deleted too, ${after}`,
+      confirmLabel: 'Delete it',
+    };
+  }
+  return {
+    title: `Keep the version from ${where(side.device)}?`,
+    body: other.deleted
+      ? `It was deleted on ${where(other.device)}. It comes back, ${after}`
+      : `It replaces the one from ${where(other.device)}, ${after}`,
+    confirmLabel: 'Keep this one',
+  };
+}
+
 export interface NoticeGate {
   /** A sync found conflicts, or the app launched with some, and the lifter has not said Later. */
   requested: boolean;
@@ -388,7 +459,7 @@ export interface NoticeGate {
 }
 
 /**
- * Whether the full-screen notice is up. A session only ever gets the banner,
+ * Whether the notice is up. A session only ever gets the banner,
  * and the finish screen waits for Done; a notice asked for meanwhile is still
  * asked for afterwards.
  */
@@ -448,9 +519,14 @@ export function noticeCopy(count: number): { title: string; line: string } {
  * them is still seen without crowding the working sets.
  */
 function linesOf(version: Version, names: Map<string, string>, key: TableRow | null): string[] {
-  if (version === null) return ['deleted'];
+  if (version === null) return ['Deleted'];
   if (isSession(version)) {
+    const label = programLabel(version.label);
     return [
+      ...(label ? [`Program: ${label}`] : []),
+      ...(version.bodyweight_kg === null
+        ? []
+        : [`Bodyweight: ${kgText(version.bodyweight_kg)} kg`]),
       ...version.exercises.flatMap((e) => {
         const name = names.get(e.exercise_id) ?? e.exercise_id;
         const done = e.performed.filter((s) => s.state === 'done');
@@ -460,9 +536,12 @@ function linesOf(version: Version, names: Map<string, string>, key: TableRow | n
             // No-break spaces: a narrow card wraps between sets, never inside one.
             .map((s) => formatSet(s).replaceAll(' ', ' '))
             .join(', ');
+        const left = e.performed.filter((s) => s.state === 'pending').length;
         return [
           `${name}: ${sets(false) || 'no sets'}`,
           ...(sets(true) ? [`${name} warm-up: ${sets(true)}`] : []),
+          ...(left ? [`${name}: ${left} ${left === 1 ? 'set' : 'sets'} not done`] : []),
+          ...(e.notes ? [`${name} notes: ${e.notes}`] : []),
         ];
       }),
       ...(version.notes ? [`Notes: ${version.notes}`] : []),
@@ -470,11 +549,15 @@ function linesOf(version: Version, names: Map<string, string>, key: TableRow | n
   }
   if (isMeet(version)) return meetLines(version, names);
   if (isTemplate(version)) {
+    const label = programLabel(version.label);
     return [
-      version.name,
-      ...version.exercises.map(
-        (e) => `${names.get(e.exercise_id) ?? e.exercise_id}: ${e.prescribed.length} sets`,
-      ),
+      `Name: ${version.name}`,
+      ...(label ? [`Program: ${label}`] : []),
+      ...(version.intention ? [`Intention: ${version.intention}`] : []),
+      ...version.exercises.map((e) => {
+        const targets = e.prescribed.map(targetText).join(', ');
+        return `${names.get(e.exercise_id) ?? e.exercise_id}: ${targets || 'no sets'}`;
+      }),
     ];
   }
   // The key names the row, and the title already says it. An empty cell has
@@ -486,13 +569,13 @@ function linesOf(version: Version, names: Map<string, string>, key: TableRow | n
 
 /**
  * A meet as lines to compare: what is known about it, then one line per
- * attempt taken, "Squat 2 · Low-Bar Squat · 205 kg · missed". An attempt not
+ * attempt taken, "Squat 2: Low-Bar Squat, 205 kg, missed". An attempt not
  * taken has no line, so a version that has it shows the line the other lacks.
  * The name is in the card's title, so it is not repeated.
  */
 function meetLines(meet: Meet, names: Map<string, string>): string[] {
   const facts: Array<[string, string | number | null]> = [
-    ['Date', meet.date],
+    ['Date', longDate(meet.date)],
     ['Location', meet.location],
     ['Federation', meet.federation],
     ['Weight class', meet.weight_class],
@@ -507,17 +590,33 @@ function meetLines(meet: Meet, names: Map<string, string>): string[] {
       meet.lifts[lift].flatMap((slot, i) =>
         slot
           ? [
-              [
-                `${LIFT_NAMES[lift]} ${i + 1}`,
-                names.get(slot.exercise_id) ?? slot.exercise_id,
-                `${kgText(slot.weight_kg)} kg`,
-                slot.good ? 'good' : 'missed',
-              ].join(' · '),
+              `${LIFT_NAMES[lift]} ${i + 1}: ${names.get(slot.exercise_id) ?? slot.exercise_id}, ${kgText(slot.weight_kg)} kg, ${slot.good ? 'good' : 'missed'}`,
             ]
           : [],
       ),
     ),
   ];
+}
+
+/** A template's target set, as a session's is written: "5 × 85% @ 7–8", "3–5 × 95 kg". */
+function targetText(set: Template['exercises'][number]['prescribed'][number]): string {
+  const { load } = set;
+  const parts: string[] = [];
+  if (load.kind === 'time') parts.push(`${formatRange(load.seconds)} s`);
+  else if (load.kind === 'distance') parts.push(`${formatRange(load.meters)} m`);
+  const reps = formatRange(set.reps);
+  if (reps) parts.push(reps);
+  if (load.kind === 'weight') {
+    const w = load.weight;
+    if (w.mode === 'absolute') parts.push(`${formatRange(w.kg)} kg`);
+    else if (w.mode === 'pct_1rm') {
+      parts.push(`${formatRange(w.pct, (n) => String(Math.round(n * 1000) / 10))}%`);
+    }
+  }
+  const rpe = formatRange(set.rpe);
+  return (
+    (parts.join(' × ') || '1 set') + (rpe ? ` @ ${rpe}` : '') + (set.is_warmup ? ' warm-up' : '')
+  );
 }
 
 /** A table row's cell as the lifter would say it: "83.4 kg", "5 reps", "entered by hand". */

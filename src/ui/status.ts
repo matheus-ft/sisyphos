@@ -42,33 +42,100 @@ export function statusLine(snapshot: StatusSnapshot, inSession: boolean): Status
   const conflicts = snapshot.conflicts + snapshot.libraryConflicts;
   if (conflicts === 0) return line;
   const noun = conflicts === 1 ? 'conflict' : 'conflicts';
-  return { text: `${line.text} · ${conflicts} ${noun} kept, none lost`, alarm: line.alarm };
+  const sentence = line.text.replace(/\.$/, '');
+  return { text: `${sentence}, ${conflicts} ${noun} kept, none lost`, alarm: line.alarm };
 }
 
 function describe(s: StatusSnapshot, inSession: boolean): StatusLine {
   switch (s.status) {
     case 'not_set_up':
-      return { text: 'Only on this phone · set up sync', alarm: true };
+      return { text: 'Only on this phone, sync is not set up', alarm: true };
     case 'syncing':
       return { text: 'Syncing…', alarm: false };
     case 'offline':
     case 'retrying': {
       const at = s.nextRetryAt ? ` at ${clock(s.nextRetryAt)}` : '';
-      return { text: `Offline · will retry${at}`, alarm: false };
+      return { text: `Offline, will retry${at}`, alarm: false };
     }
     case 'needs_token':
     case 'repo_problem':
     case 'needs_update':
       return { text: s.message ?? 'Sync stopped', alarm: true };
     case 'idle':
-      if (inSession) return { text: 'Saved on this phone · syncs when you finish', alarm: false };
+      if (inSession) return { text: 'Saved on this phone, syncs when you finish', alarm: false };
       if (s.exposure.level === 'safe') return { text: 'Synced', alarm: false };
       return { text: s.exposure.message, alarm: s.exposure.level === 'at_risk' };
   }
 }
 
+const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
 function clock(at: Date): string {
   return at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+export interface SyncState {
+  title: string;
+  /** What it means for what is on this phone, and what happens next. */
+  detail: string;
+  /** `safe`: all of it is in the log repo. `waiting`: some goes there by itself. `alarm`: the lifter must act. */
+  tone: 'safe' | 'waiting' | 'alarm';
+}
+
+/** The Sync page's opening words: what is only on this phone, then what happens to it. */
+export function syncState(s: StatusSnapshot, inSession: boolean): SyncState {
+  const n = s.exposure.unsyncedDocuments;
+  const here =
+    n === 0
+      ? 'Nothing is only on this phone.'
+      : `${n} ${n === 1 ? 'change is' : 'changes are'} only on this phone.`;
+  const title = here.replace(/\.$/, '');
+  switch (s.status) {
+    case 'not_set_up':
+      return {
+        title: 'Sync is not set up',
+        detail: 'This phone holds the only copy of your training.',
+        tone: 'alarm',
+      };
+    case 'syncing':
+      return { title: 'Syncing', detail: here, tone: 'waiting' };
+    case 'offline':
+    case 'retrying': {
+      const next = s.nextRetryAt ? ` Next try at ${clock(s.nextRetryAt)}.` : '';
+      return {
+        title: s.status === 'offline' ? 'No connection' : 'The last sync did not work',
+        detail: `${here}${next}`,
+        tone: 'waiting',
+      };
+    }
+    case 'needs_token':
+    case 'repo_problem':
+    case 'needs_update':
+      return {
+        title: 'Sync has stopped',
+        detail: [s.message, here].filter(Boolean).join(' '),
+        tone: 'alarm',
+      };
+    case 'idle': {
+      if (n === 0) return { title: 'Everything is synced', detail: here, tone: 'safe' };
+      const them = n === 1 ? 'It goes' : 'They go';
+      if (inSession) {
+        return {
+          title,
+          detail: `${them} to your repository when you finish the session.`,
+          tone: 'waiting',
+        };
+      }
+      const hours = Math.floor((s.exposure.oldestUnsyncedMinutes ?? 0) / 60);
+      return s.exposure.level === 'at_risk'
+        ? {
+            title,
+            detail: `For ${hours === 1 ? 'an hour' : `${hours} hours`} now. Check your connection, then sync.`,
+            tone: 'alarm',
+          }
+        : { title, detail: `${them} to your repository at the next sync.`, tone: 'waiting' };
+    }
+  }
 }
 
 export interface BannerView {
@@ -102,15 +169,19 @@ export function bannerOf(snapshot: StatusSnapshot, inSession: boolean): BannerVi
     case 'needs_update':
       return {
         kind: 'info',
-        text: snapshot.message ?? 'Sync stopped.',
+        text: 'Sync has stopped',
         action: { label: 'Fix', to: 'sync' },
       };
     case 'offline':
     case 'retrying':
-      return { kind: 'offline', text: 'Offline. Sets save here and sync later.', action: null };
+      return { kind: 'offline', text: 'Offline, saving on this phone', action: null };
     case 'idle':
       return snapshot.exposure.level === 'at_risk'
-        ? { kind: 'info', text: snapshot.exposure.message, action: { label: 'Sync', to: 'sync' } }
+        ? {
+            kind: 'info',
+            text: `${count(snapshot.exposure.unsyncedDocuments, 'change')} not synced`,
+            action: { label: 'Sync', to: 'sync' },
+          }
         : null;
     default:
       return null;

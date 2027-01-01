@@ -5,8 +5,11 @@ import {
   bestSingle,
   bodyweightAt,
   bodyweightSummary,
+  bodyweightTrend,
   changeText,
+  chartWeighIns,
   competitionExercises,
+  dayText,
   kgText,
   maxesSummary,
   maxProblem,
@@ -14,6 +17,7 @@ import {
   parseKg,
   recordsSummary,
   validDate,
+  weighedText,
   weighInProblem,
   weighIns,
   whenText,
@@ -100,8 +104,41 @@ describe('weigh-ins', () => {
   });
 
   it('summarises the latest one', () => {
-    expect(bodyweightSummary(entries)).toBe('83.4 kg on 3 October');
-    expect(bodyweightSummary([])).toBe('No weigh-ins yet');
+    expect(bodyweightSummary(entries)).toBe('83.4 kg');
+    expect(bodyweightSummary([])).toBe('None yet');
+    expect(weighedText(entries, today)).toBe('Weighed 3 October');
+    expect(weighedText(entries, '2026-10-03')).toBe('Weighed today');
+    expect(weighedText([], today)).toBe('');
+  });
+
+  it('names the weekday, with the year once it is not this one', () => {
+    expect(dayText('2026-10-03', today)).toBe('Saturday 3 October');
+    expect(dayText('2025-10-03', today)).toBe('Friday 3 October 2025');
+  });
+
+  it('says where it is going, from the weigh-in four weeks before the latest', () => {
+    const steady = [weigh('2026-08-01', 85), weigh('2026-09-01', 84), ...entries];
+    expect(bodyweightTrend(steady, today)).toBe('Down 0.6 kg since 1 September');
+    // Nothing that old: from the first ever.
+    expect(bodyweightTrend(entries, today)).toBe('Down 0.6 kg since 14 September');
+    expect(bodyweightTrend([weigh('2026-09-01', 83), weigh('2026-10-03', 83)], today)).toBe(
+      'No change since 1 September',
+    );
+    expect(bodyweightTrend([weigh('2025-12-01', 82), weigh('2026-01-03', 83.1)], today)).toBe(
+      'Up 1.1 kg since 1 December 2025',
+    );
+    expect(bodyweightTrend([entries[0]], today)).toBeNull();
+  });
+
+  it('charts the last six months, oldest first, or everything when that is too little', () => {
+    expect(chartWeighIns(entries).map((e) => e.date)).toEqual([
+      '2026-09-14',
+      '2026-09-28',
+      '2026-10-03',
+    ]);
+    expect(chartWeighIns([weigh('2025-01-01', 90), ...entries])).toHaveLength(3);
+    expect(chartWeighIns([weigh('2025-01-01', 90), ...entries.slice(0, 2)])).toHaveLength(3);
+    expect(chartWeighIns(entries.slice(0, 2))).toEqual([]);
   });
 
   it('gives the weight on a date from the latest weigh-in on or before it', () => {
@@ -114,8 +151,11 @@ describe('weigh-ins', () => {
 
   it('says what is wrong with an entry', () => {
     expect(weighInProblem('2026-10-04', '83.4', today)).toBeNull();
-    expect(weighInProblem('2026-10-09', '83.4', today)).toMatch(/future/);
-    expect(weighInProblem('2026-10-04', '8', today)).toMatch(/kilograms/);
+    expect(weighInProblem('2026-10-09', '83.4', today)).toMatchObject({ field: 'date' });
+    expect(weighInProblem('2026-10-04', '8', today)).toMatchObject({
+      field: 'kg',
+      text: expect.stringContaining('between 20 and 400') as string,
+    });
   });
 });
 
@@ -126,21 +166,21 @@ describe('reference maxes', () => {
     max('2026-08-01', 'bench', 100),
   ];
 
-  it('summarises the max in force for each lift that has one', () => {
-    expect(maxesSummary(oneRms, today)).toBe('squat 150 · bench 100');
-    expect(maxesSummary([], today)).toBe('None set yet');
+  it('summarises the max in force for each lift, with a dash for one that has none', () => {
+    expect(maxesSummary(oneRms, today)).toBe('Squat 150, bench 100, deadlift –');
+    expect(maxesSummary([], today)).toBe('');
   });
 
   it('does not count a max from after today', () => {
     expect(maxesSummary([...oneRms, max('2026-12-01', 'squat', 160)], today)).toBe(
-      'squat 150 · bench 100',
+      'Squat 150, bench 100, deadlift –',
     );
   });
 
   it('says what is wrong with an entry', () => {
     expect(maxProblem('2026-10-04', '150', today)).toBeNull();
-    expect(maxProblem('2026-10-04', '', today)).toMatch(/kilograms/);
-    expect(maxProblem('2027-01-01', '150', today)).toMatch(/future/);
+    expect(maxProblem('2026-10-04', '', today)?.field).toBe('kg');
+    expect(maxProblem('2027-01-01', '150', today)?.field).toBe('date');
   });
 
   describe('beside the best recent e1RM', () => {
@@ -168,6 +208,7 @@ describe('reference maxes', () => {
         today,
       )[0];
       expect(same.suggestion).toBeNull();
+      expect(same.estimate).toEqual(view.suggestion);
     });
 
     it('writes nothing: it only reads', () => {

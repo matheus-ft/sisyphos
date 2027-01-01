@@ -48,3 +48,20 @@ export function e1rm(weightKg: number, rpe: number, reps: number): number | null
  * ever disagree with it.
  */
 export const MAX_CHART_REPS = Math.max(...[...FACTORS.keys()].map((k) => Number(k.split(':')[1])));
+
+/**
+ * The chart read the other way: the RPE at which `reps` reps take `fraction` of
+ * the max, for a percentage that names no RPE. The nearest it knows, so 60% for
+ * a triple, below the chart's own reach, is its easiest entry rather than none.
+ */
+export function rpeFor(fraction: number, reps: number): number | null {
+  const n = Math.max(1, Math.min(MAX_CHART_REPS, Math.round(reps)));
+  let best: { rpe: number; off: number } | null = null;
+  for (let rpe = 0; rpe <= 10; rpe += 0.5) {
+    const factor = loadFactor(rpe, n);
+    if (factor === null) continue;
+    const off = Math.abs(factor - fraction);
+    if (!best || off < best.off) best = { rpe, off };
+  }
+  return best?.rpe ?? null;
+}

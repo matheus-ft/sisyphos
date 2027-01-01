@@ -8,6 +8,26 @@ import type { IsoDate, ProgramLabel, Session } from '../model';
 
 const LOCALE = 'en-GB';
 
+/**
+ * Built once: a formatter costs far more to build than to use, and History
+ * writes a date for every session. A formatter keeps the time zone it was built
+ * in, which the phone may leave while the app is open, so these work in UTC, on
+ * the date in UTC: a calendar date reads the same in every zone.
+ */
+const formatter = (options: Intl.DateTimeFormatOptions) =>
+  new Intl.DateTimeFormat(LOCALE, { ...options, timeZone: 'UTC' });
+const LONG_DATE = formatter({ weekday: 'long', day: 'numeric', month: 'long' });
+const SHORT_DATE = formatter({ day: 'numeric', month: 'short' });
+const WEEKDAY = formatter({ weekday: 'long' });
+const WEEKDAY_SHORT = formatter({ weekday: 'short' });
+const DAY_AND_MONTH = formatter({ day: 'numeric', month: 'long' });
+
+function write(date: IsoDate, as: Intl.DateTimeFormat): string {
+  const day = new Date(`${date}T12:00:00Z`);
+  // `format` throws on what is not a date, such as a date field left empty.
+  return Number.isNaN(day.getTime()) ? 'Invalid Date' : as.format(day);
+}
+
 /** Noon, so no time zone moves an ISO date to the day before or after. */
 function noon(date: IsoDate): Date {
   return new Date(`${date}T12:00:00`);
@@ -15,26 +35,22 @@ function noon(date: IsoDate): Date {
 
 /** "Sunday 4 October". */
 export function longDate(date: IsoDate): string {
-  return noon(date).toLocaleDateString(LOCALE, {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-  });
+  return write(date, LONG_DATE);
 }
 
 /** "4 Oct". */
 export function shortDate(date: IsoDate): string {
-  return noon(date).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' });
+  return write(date, SHORT_DATE);
 }
 
 /** "Sunday". */
 export function weekday(date: IsoDate): string {
-  return noon(date).toLocaleDateString(LOCALE, { weekday: 'long' });
+  return write(date, WEEKDAY);
 }
 
 /** "SUN", for the day block of a row. */
 export function weekdayShort(date: IsoDate): string {
-  return noon(date).toLocaleDateString(LOCALE, { weekday: 'short' }).toUpperCase();
+  return write(date, WEEKDAY_SHORT).toUpperCase();
 }
 
 /** The day of the month, for the day block of a row. */
@@ -52,7 +68,7 @@ export function weekOf(date: IsoDate): IsoDate {
 
 /** "28 September", for "Week of 28 September". */
 export function dayAndMonth(date: IsoDate): string {
-  return noon(date).toLocaleDateString(LOCALE, { day: 'numeric', month: 'long' });
+  return write(date, DAY_AND_MONTH);
 }
 
 /**
@@ -78,7 +94,7 @@ export function workingSets(session: Session): number {
   );
 }
 
-/** "Rebuild · block 2 · week 3 · day 1 · Sun", dropping what is empty; null when all is. */
+/** "Rebuild, block 2, week 3, day 1, Sun", dropping what is empty; null when all is. */
 export function programLabel(label: ProgramLabel): string | null {
   const day = label.weekday?.trim();
   const parts = [
@@ -88,5 +104,5 @@ export function programLabel(label: ProgramLabel): string | null {
     label.day !== null ? `day ${label.day}` : null,
     day ? day.charAt(0).toUpperCase() + day.slice(1, 3).toLowerCase() : null,
   ].filter((p): p is string => p !== null && p !== '');
-  return parts.length ? parts.join(' · ') : null;
+  return parts.length ? parts.join(', ') : null;
 }

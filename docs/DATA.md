@@ -187,8 +187,8 @@ it starts as the template's and changes when the rest timer is nudged.
 `templates/<id>.json` — one template: the skeleton a session starts from, with
 the program label and target rests it hands on.
 
-`meets/<id>.json` — one meet, in a flat folder, written after the fact. Keys, in
-this order, every one present, absent values `null`:
+`meets/<id>.json` — one meet, in a flat folder; one still to come has every
+attempt empty. Keys, in this order, every one present, absent values `null`:
 
 | Key             | Meaning                                                                    |
 | --------------- | -------------------------------------------------------------------------- |

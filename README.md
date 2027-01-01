@@ -12,9 +12,8 @@ squats at 150kg for 3 at RPE 7.5. It does not record that paused squats are a
 squat variation working quads and glutes — that lives in the exercise library and
 is resolved when you query.
 
-**Status: pre-alpha.** The schema, the metrics and the storage layer (device
-store and GitHub sync) are in place, and v0 of the app logs a session as you
-train. What comes next is in [`docs/UI.md`](docs/UI.md).
+**Status: v1.** It logs a session as you train, plans the next, syncs, and shows
+progress. What each screen is for is in [`docs/UI.md`](docs/UI.md).
 
 Live at **<https://matheus-ft.github.io/sisyphos/>**, deployed from `master` on
 every push. On iOS, open it in Safari and use Share → Add to Home Screen; it then
@@ -56,6 +55,7 @@ src/
   library/    muscles.csv, exercises.csv, the parser for them, and how the
               lifter's own exercises combine with them
   metrics/    definitions.json, the two lookup charts, and the code reading them
+  demo/       the made-up log behind `npm run demo`; no other build contains it
   ui/         the four tabs (Train, History, Progress, More), the session, the
               design system's components, and the rules behind every screen
   storage/    the device store, sync with the log repo, setup, scheduling,
@@ -63,7 +63,7 @@ src/
 e2e/          the main flows driven in a browser at phone size
 ```
 
-What the lifter wants from each screen, the brief a designer works from, is in
+What the lifter wants from each screen, and why each answers it as it does, is in
 [`docs/UI.md`](docs/UI.md).
 
 **No training data lives in this repo.** Sessions, bodyweight, reference maxes
@@ -81,6 +81,7 @@ Requires Node 24.5 or newer: the tests need its Web Locks (`navigator.locks`).
 ```sh
 npm install
 npm run dev      # dev server
+npm run demo     # the same, filled with a made-up log (below)
 npm run build    # production bundle + service worker
 npm run verify   # formatting, lint, typecheck, tests: what CI checks first
 npm run e2e      # the main flows in a browser at phone size (e2e/); CI runs these too
@@ -89,6 +90,24 @@ npm run hooks:install   # formatting on commit
 node scripts/icons.mjs  # re-render the PNG icons from public/favicon.svg (the source)
 python3 scripts/health-shortcut.py unsigned.shortcut  # on a Mac, then sign it: docs/HEALTH.md
 ```
+
+### Trying a change before it ships
+
+`npm run demo` opens the working tree on `localhost:4180` as a lifter would have it
+after four months: a program under way, meets, records, today planned
+(`src/demo/`). Edits show as they are saved. It keeps its data in that browser, in a
+database of its own, and sends nothing to GitHub, so nothing done there can reach a
+real log. It starts over each day, or at once with `/?reset`; `/?empty` is a first
+launch.
+
+- **On the phone:** `npm run demo -- --host`, then the Network address it prints, on
+  the same Wi-Fi. Over plain http there is no service worker, screen awake or sync
+  lock; the rest is the app.
+- **As it will ship:** `npm run demo:built` serves the production bundle, with its
+  content policy and service worker, on `localhost:4181`.
+
+Only a push to `master` publishes. A branch or a pull request runs the checks and
+deploys nothing.
 
 ## Repository settings
 

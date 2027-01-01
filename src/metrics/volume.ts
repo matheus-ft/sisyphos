@@ -25,7 +25,7 @@ const ROLES: readonly MuscleRole[] = ['primary', 'aux'];
 const TIERS: readonly Tier[] = ['comp', 'high_spec', 'low_spec', 'acc'];
 
 export interface CountedSet {
-  set: PerformedSet;
+  set: Pick<PerformedSet, 'state' | 'is_warmup'>;
   exercise: Exercise;
 }
 

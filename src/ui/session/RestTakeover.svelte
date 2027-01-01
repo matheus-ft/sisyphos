@@ -1,203 +1,194 @@
 <script lang="ts">
-  /**
-   * The rest takeover: after a working set is saved, the screen turns into the
-   * rest, on the black glaze in both modes. A giant countdown to the target
-   * rest; at zero it turns terracotta, breathes and counts up. −15 s / +15 s
-   * change the exercise's target rest (the owner remembers it); Skip rest ends
-   * the rest; the close button keeps it running behind the header's readout.
-   * Every number is read from `startedAt` and the wall clock, so a locked or
-   * suspended phone shows the right time on return.
-   */
   import { onMount } from 'svelte';
+  import { fly } from 'svelte/transition';
+  import { app } from '../app.svelte';
   import { restBell } from '../device';
+  import { entryContext } from '../entry';
   import Button from '../kit/Button.svelte';
+  import { dragDown } from '../kit/dragdown';
   import Icon from '../kit/Icon.svelte';
-  import Meander from '../kit/Meander.svelte';
-  import { overlays } from '../overlays.svelte';
-  import { figureParts, restFace } from '../restview';
+  import { durationOf, easeSpring } from '../kit/motion';
+  import { live } from '../live.svelte';
+  import { nextFigures } from '../rest';
+  import { clockText, restFace } from '../restview';
+  import Descent from './Descent.svelte';
+  import { restNextSet, sessionsBefore } from './flow';
+  import { setLabel } from './panel';
 
-  interface Props {
-    /** When the rest began (the set was saved), in epoch ms. */
-    startedAt: number;
-    /** The exercise's target rest in seconds; null counts up, as in v0, without the band. */
-    targetS: number | null;
-    /** "Bench press · set 2 of 4 done". */
-    context: string;
-    /**
-     * The set that comes next, or null when none is left. `exerciseFirst` puts
-     * the exercise's name above the figures (the next set is another exercise)
-     * and `rest` is that exercise's own target rest, shown beside its name.
-     */
-    next: {
-      label: string;
-      figures: string;
-      exercise: string;
-      exerciseFirst?: boolean;
-      rest?: string | null;
-    } | null;
-    /** The chime at zero is on; the session screen, which holds the rest, rings it. */
-    chime: boolean;
-    /** Keep the screen awake (Wake Lock). */
-    awake: boolean;
-    /** −15 or +15: changes the exercise's target rest. */
-    onadjust: (deltaS: number) => void;
-    /** Ends the rest now. */
-    onskip: () => void;
-    /** Back to the log; the rest keeps running. */
-    onclose: () => void;
-    /** "Log set 3": closes the takeover and opens the entry panel on the next set. */
-    onlognext?: () => void;
-    onchime: (on: boolean) => void;
-    onawake: (on: boolean) => void;
-  }
-  let {
-    startedAt,
-    targetS,
-    context,
-    next,
-    chime,
-    awake,
-    onadjust,
-    onskip,
-    onclose,
-    onlognext,
-    onchime,
-    onawake,
-  }: Props = $props();
+  /**
+   * The rest, full screen, on the black glaze in both modes: a clock to read
+   * from the bar, what comes next, and one button to go on. Past zero it turns
+   * to fired terracotta and counts up. The set just saved can be taken back
+   * from here for as long as the rest runs. Closed (the button, a drag down,
+   * Back), the rest goes on and shows wherever the lifter is.
+   *
+   * The state is live.svelte.ts's, so the shell can show this over any screen.
+   */
+  const rest = $derived(live.rest);
+  const face = $derived(
+    rest && live.target !== null ? restFace(rest.startedAt, live.target, live.now) : null,
+  );
+  const exerciseOf = (id: string) => app.library.find((e) => e.id === id);
+  const name = $derived(
+    live.instance ? (exerciseOf(live.instance.exercise_id)?.name ?? live.instance.exercise_id) : '',
+  );
 
-  let now = $state(Date.now());
-  let root: HTMLElement | undefined = $state();
-
-  const face = $derived(restFace(startedAt, targetS, now));
-
-  function tick(): void {
-    now = Date.now();
-  }
-
-  onMount(() => {
-    tick();
-    const timer = setInterval(tick, 250);
-    // iOS suspends a backgrounded app: timers stop, and the first thing back is one of these.
-    document.addEventListener('visibilitychange', tick);
-    window.addEventListener('pageshow', tick);
-    root?.focus();
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', tick);
-      window.removeEventListener('pageshow', tick);
-    };
+  const next = $derived.by(() => {
+    const { session } = live;
+    const found = rest && session ? restNextSet(session, rest) : null;
+    if (!found || !session) return null;
+    const { instance, set } = found;
+    const exercise = exerciseOf(instance.exercise_id);
+    const { load, reps, rpe } = nextFigures(
+      found,
+      exercise,
+      entryContext({
+        session,
+        instance,
+        set,
+        exercise,
+        sessions: sessionsBefore(app.sessions, session.date),
+        oneRms: app.oneRms,
+        prefs: app.prefs,
+      }),
+    );
+    const label = setLabel(instance, set).toLowerCase();
+    const of = instance.performed.filter((s) => s.is_warmup === set.is_warmup).length;
+    // Named only when the rest leads to another exercise.
+    const other =
+      instance.id === live.instance?.id ? '' : `${exercise?.name ?? instance.exercise_id}, `;
+    return { label, line: `Next, ${other}${label} of ${of}`, load, reps, rpe };
   });
 
-  function toggleChime(): void {
-    // iOS lets a page make sound only once a tap has asked for it.
-    if (!chime) restBell().prime();
-    onchime(!chime);
+  /** The end of the rest is said once, for whoever cannot see the screen turn. */
+  const spoken = $derived(face?.over ? 'Rest is over' : '');
+
+  function goOn(): void {
+    const { session } = live;
+    live.end();
+    if (session) app.openSession(session);
   }
 
-  /** Keeps Tab inside the takeover, which covers the screen it sits over. */
-  function keydown(event: KeyboardEvent): void {
-    if (event.key === 'Escape') {
-      event.stopPropagation();
-      onclose();
-      return;
-    }
-    if (event.key !== 'Tab' || !root) return;
-    const stops = [...root.querySelectorAll<HTMLElement>('button:not([disabled]), a[href]')];
-    if (stops.length === 0) return;
-    const [first, last] = [stops[0], stops[stops.length - 1]];
-    const active = document.activeElement;
-    if (event.shiftKey && (active === first || active === root)) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && active === last) {
-      event.preventDefault();
-      first.focus();
+  function toggleBell(): void {
+    const on = !app.prefs.chime;
+    void app.setPrefs({ chime: on });
+    // Rung once as it is turned on: that readies the sound, and says what it will be.
+    if (on) {
+      restBell().prime();
+      restBell().play();
     }
   }
+
+  // The finger that saved the set may still be tapping where this has come up.
+  const SETTLE_MS = 400;
+  let settled = $state(false);
+  let panel = $state<HTMLElement | null>(null);
+  let drag = $state(0);
+  let held = $state(false);
+
+  onMount(() => {
+    const before = document.activeElement as HTMLElement | null;
+    panel?.focus({ preventScroll: true });
+    const timer = setTimeout(() => (settled = true), SETTLE_MS);
+    return () => {
+      clearTimeout(timer);
+      before?.focus?.({ preventScroll: true });
+    };
+  });
 </script>
 
-<div
-  class="rest"
-  class:over={face.over}
-  class:toasting={overlays.toast !== null}
-  role="dialog"
-  aria-modal="true"
-  aria-label="Rest"
-  tabindex="-1"
-  bind:this={root}
-  onkeydown={keydown}
->
-  <div class="pulse" aria-hidden="true"></div>
-
-  <div class="top">
-    <span class="label" aria-live="polite">{face.label}</span>
-    <span class="tools">
-      <button class="icon-btn" aria-pressed={chime} aria-label="Chime at zero" onclick={toggleChime}
-        ><Icon name={chime ? 'bell' : 'bellOff'} /></button
-      >
+{#if face}
+  <div
+    bind:this={panel}
+    use:dragDown={{
+      ondrag: (px, holding) => {
+        drag = px;
+        held = holding;
+      },
+      onclose: () => (live.open = false),
+    }}
+    class="rest glaze"
+    class:over={face.over}
+    class:held
+    class:settling={!settled}
+    role="dialog"
+    aria-modal="true"
+    aria-label="Rest"
+    tabindex="-1"
+    style:translate={drag ? `0 ${drag}px` : undefined}
+    transition:fly={{
+      y: '100%',
+      opacity: 1,
+      duration: durationOf('--dur-enter'),
+      easing: easeSpring,
+    }}
+  >
+    <header>
       <button
-        class="icon-btn"
-        aria-pressed={awake}
-        aria-label="Keep screen on"
-        onclick={() => onawake(!awake)}><Icon name="sun" /></button
+        class="icon-btn icon-btn-glass"
+        aria-label="Back to the session, the rest goes on"
+        onclick={() => (live.open = false)}><Icon name="down" /></button
       >
-      <button class="icon-btn" aria-label="Back to the log" onclick={onclose}
-        ><Icon name="close" /></button
+      <div>
+        <h1>{face.over ? 'Rest is over' : 'Rest'}</h1>
+        <p>{name}, {clockText(live.target ?? 0)}</p>
+      </div>
+      <button
+        class="icon-btn icon-btn-glass"
+        aria-pressed={app.prefs.chime}
+        aria-label="Bell at the end of the rest"
+        onclick={toggleBell}><Icon name={app.prefs.chime ? 'bell' : 'bellOff'} size={22} /></button
       >
-    </span>
-  </div>
+    </header>
 
-  <p class="context">{context}</p>
-
-  <p class="time figure-num" class:long={face.long} role="timer" aria-label={face.spoken}>
-    {#if face.plus}<span class="plus" aria-hidden="true">+</span>{/if}<span aria-hidden="true"
-      >{face.clock}</span
-    >
-  </p>
-  <p class="of">{face.of ?? ''}</p>
-
-  {#if face.fraction !== null}
-    <div class="band">
-      <Meander
-        unit={2}
-        color="var(--rest-ink)"
-        track="var(--rest-track)"
-        progress={face.over ? 1 : face.fraction}
-      />
+    <div class="clock figure-num" class:long={face.long} role="timer" aria-label={face.spoken}>
+      {#if face.plus}<span class="plus">+</span>{/if}{face.clock}
     </div>
-  {/if}
+    <p class="visually-hidden" role="status">{spoken}</p>
 
-  <div class="adjust">
-    <button class="figure-num" onclick={() => onadjust(-15)}>−15 s</button>
-    <button class="figure-num" onclick={() => onadjust(15)}>+15 s</button>
-    <button class="caps" onclick={onskip}>Skip rest</button>
-  </div>
+    <Descent fraction={face.fraction} over={face.over} />
 
-  {#if next}
-    <div class="next">
-      <p class="caps">Next</p>
-      {#if next.exerciseFirst}
-        <p class="meta lead">
-          {next.exercise}{#if next.rest}<span> · rest {next.rest}</span>{/if}
-        </p>
+    <div class="adjust" role="group" aria-label="How long {name} rests">
+      <button class="chip" aria-label="15 seconds less" onclick={() => live.adjust(-15)}
+        >−15 s</button
+      >
+      <span>Rest after {name}</span>
+      <button class="chip" aria-label="15 seconds more" onclick={() => live.adjust(15)}
+        >+15 s</button
+      >
+    </div>
+
+    <section class="next">
+      {#if next}
+        <p>{next.line}</p>
+        {#if next.load || next.reps}
+          <p class="figures figure-num">
+            {next.load}{#if next.load && next.reps}<span class="times">×</span>{/if}{next.reps}
+          </p>
+        {/if}
+        {#if next.rpe}<p>at RPE {next.rpe}</p>{/if}
+      {:else}
+        <p class="figures last">That was the last set</p>
       {/if}
-      <p>
-        <span class="meta next-label">{next.label}</span>
-        <b class="figure-num"
-          >{#each figureParts(next.figures) as part, i (i)}<span class:dim={part.muted}
-              >{part.text}</span
-            >{/each}</b
-        >
-      </p>
-      {#if !next.exerciseFirst}<p class="meta">{next.exercise}</p>{/if}
-    </div>
-    {#if onlognext}
-      <Button variant="primary" bench full onclick={onlognext}
-        >Log {next.label.toLowerCase()}</Button
+    </section>
+
+    <footer>
+      <Button variant="primary" bench full onclick={goOn}
+        >{next ? `Start ${next.label}` : 'Back to the session'}</Button
       >
-    {/if}
-  {/if}
-</div>
+      <div class="saved">
+        {#if live.rested}
+          {@const saved = live.rested}
+          <Icon name="check" size={18} stroke={2.6} />
+          <span
+            >{saved.message}{#if saved.strong}, <b class="tabular">{saved.strong}</b>{/if}</span
+          >
+          <button onclick={saved.undo}>Undo</button>
+        {/if}
+      </div>
+    </footer>
+  </div>
+{/if}
 
 <style>
   .rest {
@@ -206,263 +197,152 @@
     z-index: var(--z-takeover);
     display: flex;
     flex-direction: column;
-    padding: var(--safe-top) var(--gutter) calc(var(--space-5) + var(--safe-bottom));
+    max-width: 40rem;
+    margin: 0 auto;
+    padding: var(--safe-top) 0 calc(var(--safe-bottom) * 0.7);
     overflow: hidden;
-    background: var(--rest-field);
-    color: var(--rest-ink);
+    background: var(--rest-ground);
+    color-scheme: dark;
     outline: none;
+    touch-action: none;
     transition:
-      background-color var(--dur-base) var(--ease-in-out),
-      padding-bottom var(--dur-fast) var(--ease-out);
-    animation: arrive var(--dur-enter) var(--ease-out) both;
+      translate var(--dur-base) var(--ease-spring),
+      background-color var(--dur-settle);
+    --on-figure: var(--rest-ground);
   }
-
-  /* The undo toast sits at the foot over the takeover for its 5 s: the next set and its Log lift clear of it. */
-  .toasting {
-    padding-bottom: calc(var(--safe-bottom) + 76px);
+  .held {
+    transition: none;
   }
-
-  .over {
-    background: var(--rest-over);
-    color: var(--rest-over-ink);
-  }
-
-  /*
-   * Breathes in opacity only, so the text above it is never repainted. Under
-   * everything the takeover holds: the Log button is another component's, which
-   * this one's scoped styles cannot lift above it.
-   */
-  .pulse {
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    background: var(--rest-over-2);
-    opacity: 0;
+  .settling {
     pointer-events: none;
   }
 
-  .over .pulse {
-    animation: breathe var(--dur-pulse) var(--ease-in-out) infinite;
+  /* Time is up: the glaze turns to fired clay, the figures to glaze. */
+  .over {
+    background: var(--rest-over);
+    animation: breathe var(--dur-pulse) var(--ease-in-out) infinite alternate;
+    --figure: #1b0f09;
+    --on-figure: var(--rest-over);
+    --paint-hill: var(--figure);
+    --paint-stone: var(--figure);
+    --paint-man: var(--figure);
+    --ink-2: #f6dccd;
+    --accent: #ffe4d4;
+    --success: #ffe4d4;
+    --glass: rgb(27 15 9 / 0.28);
+    --fill: rgb(27 15 9 / 0.24);
+    --cta: #f7ebdf;
+    --cta-press: #ffffff;
+    --cta-ink: #1b0f09;
+  }
+  @keyframes breathe {
+    to {
+      background-color: var(--rest-over-2);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .over {
+      animation: none;
+    }
   }
 
-  .top {
-    display: flex;
+  header {
+    display: grid;
+    grid-template-columns: var(--tap) 1fr var(--tap);
     align-items: center;
-    justify-content: space-between;
-    min-height: 52px;
-  }
-
-  .label {
-    font: var(--fw-display) 0.875rem / 1 var(--font-display);
-    letter-spacing: 0.24em;
-    text-transform: uppercase;
-    color: var(--rest-accent);
-  }
-
-  .over .label,
-  .over .context,
-  .over .of {
-    color: var(--rest-over-ink);
-  }
-
-  .tools {
-    display: flex;
-  }
-
-  .tools .icon-btn {
-    color: var(--rest-muted);
-    border-radius: var(--radius-pill);
-  }
-
-  .over .tools .icon-btn {
-    color: var(--rest-over-ink);
-  }
-
-  .tools .icon-btn[aria-pressed='true'] {
-    background: var(--rest-surface);
-    color: var(--rest-ink);
-  }
-
-  .over .tools .icon-btn[aria-pressed='true'] {
-    background: rgb(0 0 0 / 0.2);
-    color: var(--rest-over-ink);
-  }
-
-  .context {
-    margin: 0;
-    font-style: italic;
-    font-size: 1.0625rem;
+    min-height: var(--bar-h);
+    padding: 0 var(--gutter);
     text-align: center;
-    color: var(--rest-muted);
+  }
+  h1 {
+    font-size: var(--fs-body);
+    font-weight: var(--fw-strong);
+    line-height: 1.25;
+  }
+  header p {
+    font-size: var(--fs-foot);
+    line-height: 1.25;
+    color: var(--ink-2);
   }
 
-  .time {
-    margin: var(--space-8) 0 0;
-    font-size: var(--fs-rest);
-    line-height: 1;
-    letter-spacing: -0.01em;
+  .clock {
+    margin: auto 0 0;
+    font-size: min(var(--fs-rest), 21dvh);
+    font-weight: 700;
+    letter-spacing: -0.015em;
     text-align: center;
-    white-space: nowrap;
   }
-
-  /* "10:00" is wider than the screen at full size: one size down. */
-  .time.long {
-    font-size: clamp(6rem, 30vw, 8rem);
+  .long {
+    font-size: min(29vw, 18dvh);
   }
-
   .plus {
-    font-size: 0.5em;
-    vertical-align: 0.35em;
-    margin-right: 0.04em;
+    font-size: 0.6em;
+    vertical-align: 0.18em;
   }
 
-  .of {
-    min-height: 1.5rem;
-    margin: var(--space-2) 0 0;
-    font: italic 1.25rem / 1.2 var(--font-text);
-    text-align: center;
-    color: var(--rest-muted);
-  }
-
-  .band {
-    margin-top: var(--space-6);
-    color: var(--rest-ink);
-  }
-
-  .over .band {
-    color: var(--rest-over-ink);
+  .rest > :global(svg) {
+    flex: none;
+    margin-top: -6px;
   }
 
   .adjust {
-    display: grid;
-    grid-template-columns: 1fr 1fr 1.25fr;
-    gap: var(--space-2);
-    margin-top: var(--space-6);
-  }
-
-  .adjust button {
-    min-height: var(--tap-bench);
-    border: var(--stroke) solid var(--rest-track);
-    border-radius: var(--radius-md);
-    font-size: 1.25rem;
-    color: inherit;
-  }
-
-  .over .adjust button {
-    border-color: rgb(253 235 211 / 0.45);
-  }
-
-  .adjust .caps {
-    font-size: var(--fs-label);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--gutter) 0;
+    font-size: 14px;
+    line-height: 1.3;
+    text-align: center;
+    color: var(--ink-2);
   }
 
   .next {
-    margin-top: auto;
-    margin-bottom: var(--space-3);
-    padding: var(--space-3) var(--space-4);
-    border-radius: var(--radius-md);
-    background: var(--rest-surface);
+    margin: auto 0;
+    padding: var(--space-3) var(--gutter);
+    text-align: center;
+    color: var(--ink-2);
   }
-
-  .over .next {
-    background: rgb(0 0 0 / 0.2);
+  .figures {
+    font-size: 44px;
+    font-weight: 700;
+    line-height: 1.2;
+    color: var(--ink);
   }
-
-  .next p {
-    margin: 0;
-  }
-
-  .next .caps {
-    color: var(--rest-accent);
-  }
-
-  .over .next .caps {
-    color: var(--rest-over-ink);
-  }
-
-  .next .meta {
-    color: var(--rest-muted);
-  }
-
-  .over .next .meta {
-    color: var(--rest-over-ink);
-  }
-
-  .next .lead {
-    font-size: 1.0625rem;
-    font-style: normal;
-    color: var(--rest-ink);
-  }
-
-  .over .next .lead {
-    color: var(--rest-over-ink);
-  }
-
-  .next b {
-    font-size: 1.875rem;
-  }
-
-  .next-label {
-    margin-right: var(--space-2);
-  }
-
-  .dim {
-    color: var(--rest-muted);
+  .times {
+    margin: 0 0.18em;
     font-weight: var(--fw-text);
   }
-
-  .over .dim {
-    color: var(--rest-over-ink);
-    opacity: 0.75;
+  .last {
+    font: var(--fw-display) var(--fs-title) / 1.3 var(--font-num);
   }
 
-  .rest :global(.button-primary) {
-    background: var(--rest-ink);
-    color: var(--rest-field);
-    box-shadow:
-      0 0 0 2px var(--rest-field),
-      0 0 0 3.5px var(--rest-ink);
+  footer {
+    padding: 0 var(--gutter);
   }
-
-  .over :global(.button-primary) {
-    background: var(--rest-over-ink);
-    color: var(--rest-over);
-    box-shadow:
-      0 0 0 2px var(--rest-over),
-      0 0 0 3.5px var(--rest-over-ink);
+  .saved {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 48px;
+    padding: 0 var(--space-2);
+    font-size: var(--fs-meta);
+    line-height: 1.25;
+    color: var(--ink-2);
   }
-
-  @keyframes arrive {
-    from {
-      opacity: 0;
-      transform: scale(0.96);
-    }
+  .saved > :global(.ico) {
+    color: var(--success);
   }
-
-  @keyframes breathe {
-    0%,
-    100% {
-      opacity: 0;
-    }
-    50% {
-      opacity: 1;
-    }
+  .saved span {
+    flex: 1;
   }
-
-  @keyframes fade {
-    from {
-      opacity: 0;
-    }
+  .saved b {
+    color: var(--ink);
+    white-space: nowrap;
   }
-
-  @media (prefers-reduced-motion: reduce) {
-    .rest {
-      animation: fade var(--dur-enter) linear both;
-    }
-
-    /* The colour says it; nothing moves. */
-    .over .pulse {
-      animation: none;
-    }
+  .saved button {
+    padding: 0 var(--space-2);
+    font-weight: var(--fw-strong);
+    color: var(--accent);
   }
 </style>

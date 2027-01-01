@@ -193,6 +193,7 @@ class CrashingStore implements LocalStore {
   ) {}
 
   content = (path: string) => this.inner.content(path);
+  files = (paths: readonly string[]) => this.inner.files(paths);
   paths = () => this.inner.paths();
   entry = (path: string) => this.inner.entry(path);
   entries = () => this.inner.entries();

@@ -2,8 +2,8 @@
   import type { Snippet } from 'svelte';
 
   /**
-   * The four lifts that keep a record book, as tabs: Squat / Bench / Sumo /
-   * Conv. The chosen tab is underlined in the figure colour; arrow keys move
+   * The four lifts that keep a record book, as tabs: Squat, Bench, Sumo,
+   * Conventional. The chosen tab is underlined in the tint; arrow keys move
    * and choose, Home and End jump. The panel under them is `children`, so the
    * tab and what it shows stay tied together for a screen reader.
    */
@@ -59,27 +59,38 @@
 
 <style>
   .tabs {
-    display: grid;
-    grid-auto-columns: 1fr;
-    grid-auto-flow: column;
-    margin: var(--space-3) var(--gutter) 0;
-    border-bottom: var(--hairline) solid var(--line);
+    display: flex;
+    justify-content: space-between;
+    margin: var(--space-2) var(--gutter) 0;
   }
 
-  /* The underline is drawn inside the target, which is the full --tap tall. */
   button {
-    min-height: var(--tap);
-    margin-bottom: -1px;
-    padding: 0 var(--space-2);
-    border-bottom: 2px solid transparent;
-    font: var(--fw-display) var(--fs-label) / 1 var(--font-display);
-    letter-spacing: var(--ls-caps);
-    text-transform: uppercase;
+    position: relative;
+    min-height: 48px;
+    padding: 0 6px;
+    font-weight: var(--fw-medium);
     color: var(--ink-2);
+    white-space: nowrap;
+  }
+  /* The target reaches halfway to the next tab. */
+  button::before {
+    content: '';
+    position: absolute;
+    inset: 0 -8px;
   }
 
   button[aria-selected='true'] {
-    border-bottom-color: var(--figure);
     color: var(--ink);
+    font-weight: var(--fw-strong);
+  }
+  button[aria-selected='true']::after {
+    content: '';
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    left: 8px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--accent);
   }
 </style>
