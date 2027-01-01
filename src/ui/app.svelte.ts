@@ -151,6 +151,8 @@ class App {
   });
   /** The session just finished, whose sync waits for its write. */
   #finishing: Id | null = null;
+  /** The session last finished by skipping what was left, as it stood before. */
+  #beforeSkip: Session | null = null;
   #templates = new Unsaved<Template>(async (template) => {
     await this.#store().log.putTemplate(template);
     this.#tellTabs();
@@ -562,6 +564,7 @@ class App {
     if (!session) return;
     const left = openCount(session);
     let ending = session;
+    let skipped: Session | null = null;
     if (left > 0) {
       const sets = left === 1 ? '1 set is' : `${left} sets are`;
       const answer = await chooseDialog({
@@ -576,8 +579,10 @@ class App {
         cancelLabel: 'Keep training',
       });
       if (answer === null || this.session?.id !== session.id) return;
+      if (answer === 'skip') skipped = this.session;
       ending = answer === 'skip' ? skipOpen(this.session) : this.session;
     }
+    this.#beforeSkip = skipped;
     dismissToast();
     this.#finishing = session.id;
     void this.save(finish(ending, new Date()));
@@ -589,7 +594,8 @@ class App {
     const session = this.session;
     if (!session) return;
     this.#finishing = null;
-    void this.save(reopen(session));
+    const before = this.#beforeSkip;
+    void this.save(reopen(session, before?.id === session.id ? before : null));
     this.replace({ name: 'session', id: session.id }, 'dismiss');
   };
 

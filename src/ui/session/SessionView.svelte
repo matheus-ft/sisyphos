@@ -1,5 +1,12 @@
 <script lang="ts">
-  import type { Exercise, ExerciseInstance, Id, PerformedSet, Session } from '../../model';
+  import type {
+    Exercise,
+    ExerciseInstance,
+    Id,
+    LoadUnit,
+    PerformedSet,
+    Session,
+  } from '../../model';
   import { app } from '../app.svelte';
   import { clipboard } from '../clipboard.svelte';
   import { restBell } from '../device';
@@ -188,7 +195,7 @@
       if (suggestion) {
         const left = setsLeft(instance, set);
         const starts = (s: PerformedSet) =>
-          s.id === set.id ? draft.amount : startAmount(instance, s, exercise);
+          s.id === set.id ? draft.amount : startingLoad(instance, s).amount;
         if (left.length > 1 && left.some((s) => starts(s) !== String(suggestion.load))) {
           const all = `the ${left.length} left`;
           offers.push({
@@ -232,24 +239,23 @@
   });
 
   /** The load a set starts from in the composer, as written there. */
-  function startAmount(
+  function startingLoad(
     instance: ExerciseInstance,
     set: PerformedSet,
-    exercise: Exercise | undefined,
-  ): string {
+  ): { amount: string; unit: LoadUnit } {
     const kept = desk.draft(set.id);
-    if (kept) return kept.amount;
+    if (kept) return { amount: kept.amount, unit: kept.unit };
     const ctx = entryContext({
       session,
       instance,
       set,
-      exercise,
+      exercise: byId.get(instance.exercise_id),
       sessions: earlier,
       oneRms: app.oneRms,
       prefs: app.prefs,
       chosen: desk.unit(instance.exercise_id),
     });
-    return String(entryPrefill(instance, set, ctx).amount ?? '');
+    return { amount: String(entryPrefill(instance, set, ctx).amount ?? ''), unit: ctx.unit };
   }
 
   /** The card that stands open: the one with the set being entered. */
@@ -265,14 +271,10 @@
       });
       return;
     }
-    if (set.id !== entering?.set.id) leave();
+    // A correction begun on it earlier and left without a save, however it was left, is dropped.
+    // A set still to do keeps its numbers.
+    if (set.state === 'done' && set.id !== entering?.set.id) desk.setDraft(set.id, null);
     picked = { instanceId: instance.id, setId: set.id };
-  }
-
-  /** Out of the composer without a save: a correction begun is dropped, a set still to do keeps its numbers. */
-  function leave(): void {
-    if (entering?.set.state === 'done') desk.setDraft(entering.set.id, null);
-    picked = null;
   }
 
   // --- changing the session -------------------------------------------------------------
@@ -327,18 +329,18 @@
     const before = session;
     const next = suggestToAll(session, instance.id, like, suggestion);
     const left = setsLeft(instance, like);
-    const begun = left.flatMap((s) => {
-      const draft = desk.draft(s.id);
-      return draft ? [{ id: s.id, draft }] : [];
-    });
+    const from = left.map((s) => ({ id: s.id, ...startingLoad(instance, s) }));
     const here = desk;
-    for (const { id, draft } of begun) here.setDraft(id, { ...draft, amount: String(load), unit });
+    for (const { id } of from) {
+      const draft = here.draft(id);
+      if (draft) here.setDraft(id, { ...draft, amount: String(load), unit });
+    }
     say(next, `${load} ${unit} for the ${left.length} sets left`, undefined, (now) => {
-      for (const { id, draft } of begun) {
+      for (const { id, ...was } of from) {
         // Only the weight, and only as this left it: what was typed since, or logged, is the lifter's later word.
         const typed = here.draft(id);
-        if (typed?.amount !== String(load) || typed.unit !== unit) continue;
-        here.setDraft(id, { ...typed, amount: draft.amount, unit: draft.unit });
+        if (typed?.amount === String(load) && typed.unit === unit)
+          here.setDraft(id, { ...typed, ...was });
       }
       return undoChange(now, before, next);
     });
@@ -809,7 +811,7 @@
     onsave={enter}
     onskip={() => skip(c.instance, c.set)}
     onmenu={(anchor) => setMenu(c.instance, c.set, anchor)}
-    onclose={isPicked ? leave : undefined}
+    onclose={isPicked ? () => (picked = null) : undefined}
   />
 {:else if planned}
   <div class="bottom" use:dock>

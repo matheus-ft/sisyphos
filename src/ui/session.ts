@@ -366,9 +366,25 @@ export function finish(session: Session, at: Date): Session {
   return { ...session, ended_at: at.toISOString() };
 }
 
-/** A session finished too soon, under way again. */
-export function reopen(session: Session): Session {
-  return { ...session, ended_at: null };
+/**
+ * A session finished too soon, under way again. `before` is how it stood when
+ * finishing skipped the sets still to do: they are to do again, with the figures
+ * they held.
+ */
+export function reopen(session: Session, before: Session | null = null): Session {
+  const open = new Map(
+    before?.exercises.flatMap((e) =>
+      e.performed.filter((s) => s.state === 'pending').map((s) => [s.id, s]),
+    ),
+  );
+  return {
+    ...session,
+    ended_at: null,
+    exercises: session.exercises.map((e) => ({
+      ...e,
+      performed: e.performed.map((s) => (s.state === 'skipped' && open.get(s.id)) || s),
+    })),
+  };
 }
 
 /** How many sets are still to do. */
@@ -580,7 +596,7 @@ function stillAsked(instance: ExerciseInstance, set: PerformedSet): Omit<Prescri
     reps: held.reps ?? asked.reps,
     rpe: asked.rpe,
     load: set.load ? held.load : asked.load,
-    is_warmup: asked.is_warmup,
+    is_warmup: held.is_warmup,
     notes: asked.notes,
   };
 }

@@ -92,7 +92,11 @@ test('a planned session runs from Start to Done', async ({ page }) => {
   // Too soon: the session goes on, then ends for good.
   await page.getByRole('button', { name: 'Not finished, go back to it' }).click();
   await expect(page).toHaveURL(/#\/session\/[^/]+$/);
+  // What finishing skipped is to do again.
+  await expect(composer(page, 'Set 3 of 3')).toBeVisible();
   await page.getByRole('button', { name: 'Finish session' }).click();
+  await expect(ask).toContainText('8 sets are not done');
+  await ask.getByRole('button', { name: 'Skip them and finish' }).click();
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(page).toHaveURL(/#\/train$/);
 
@@ -336,6 +340,36 @@ test('the suggested weight goes on every set left of the same kind in one tap', 
   await expect(reps).toHaveValue(String(before + 1));
 });
 
+test('taking the suggested weight back also takes it out of figures begun since', async ({
+  page,
+}) => {
+  await startPlan(page);
+  const openFirst = async () => {
+    await page.getByRole('button', { name: /^Romanian Deadlift/ }).click();
+    await page
+      .getByRole('region', { name: 'Romanian Deadlift' })
+      .getByRole('button', { name: /^Set 1/ })
+      .click();
+  };
+  await openFirst();
+  // A weight of its own, kept on the set rather than in the composer.
+  const at = composer(page, 'Set 1 of 3');
+  const load = at.getByRole('textbox', { name: 'Load' });
+  await at.getByRole('button', { name: 'More load' }).click();
+  await at.getByRole('button', { name: 'More for set 1 of 3' }).click();
+  await page.getByRole('menuitem', { name: 'Save for later' }).click();
+  await openFirst();
+  await expect(load).toHaveValue('112.5');
+
+  await at.getByRole('button', { name: '110 kg for the 3 left' }).click();
+  await expect(load).toHaveValue('110');
+  await at.getByRole('button', { name: 'More reps' }).click();
+  // By its words: the toast of the save before it may still be fading.
+  const said = page.getByRole('status').filter({ hasText: '3 sets left' });
+  await said.getByRole('button', { name: 'Undo' }).click();
+  await expect(load).toHaveValue('112.5');
+});
+
 test('a correction left without saving is not shown as what was lifted', async ({ page }) => {
   const id = await startPlan(page);
   await enter(page, 'Set 1 of 3', '135', '5', '8');
@@ -350,9 +384,16 @@ test('a correction left without saving is not shown as what was lifted', async (
   expect((await squatSets(page, id))[0].load?.value).toBe(135);
   // Nor is it waiting there, as if it had been kept.
   await setRow(page, /^Set 1,/).click();
-  await expect(composer(page, 'Set 1 of 3').getByRole('textbox', { name: 'Load' })).toHaveValue(
-    '135',
-  );
+  const load = composer(page, 'Set 1 of 3').getByRole('textbox', { name: 'Load' });
+  await expect(load).toHaveValue('135');
+
+  // Nor when the composer was left some other way: here, by skipping another set.
+  await composer(page, 'Set 1 of 3').getByRole('button', { name: 'More load' }).click();
+  await expect(load).toHaveValue('137.5');
+  await hold(page, /^Set 3/);
+  await page.getByRole('menuitem', { name: 'Skip' }).click();
+  await setRow(page, /^Set 1,/).click();
+  await expect(load).toHaveValue('135');
 });
 
 test('suggested warm-ups are added one by one or all at once', async ({ page }) => {

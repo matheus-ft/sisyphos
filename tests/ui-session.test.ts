@@ -401,6 +401,9 @@ describe('templates', () => {
     const set = e.performed[1].id;
     const heavier = planSet(plan, e.id, set, { amount: 95, unit: 'kg' }, 'weight', 'kg');
     expect(as(heavier)[0].prescribed).toEqual([asked(100), asked(95)]);
+    // So does its being made a warm-up.
+    const eased = planSet(plan, e.id, set, { is_warmup: true }, 'weight', 'kg');
+    expect(as(eased)[0].prescribed).toEqual([asked(100), { ...asked(90), is_warmup: true }]);
 
     // Once it is finished, a set left open was not part of it.
     expect(as({ ...plan, ended_at: '2026-10-04T19:30:00Z' })).toEqual([]);
@@ -727,5 +730,16 @@ describe('finishing with sets still to do', () => {
   it('goes on from where it was when finished too soon', () => {
     const s = session();
     expect(reopen(finish(s, new Date()))).toEqual(s);
+  });
+
+  it('has the sets that finishing skipped to do again, with the figures they held', () => {
+    const s = session();
+    const [e] = s.exercises;
+    const [, second, third] = e.performed;
+    const planned = planSet(s, e.id, second.id, { amount: 110, reps: 3 }, 'weight', 'kg');
+    // One skipped by hand stays so, and what was written after the finish is kept.
+    const before = skipSet(planned, e.id, third.id, true);
+    const finished = { ...finish(skipOpen(before), new Date()), notes: 'Short on time.' };
+    expect(reopen(finished, before)).toEqual({ ...before, notes: 'Short on time.' });
   });
 });
