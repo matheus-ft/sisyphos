@@ -19,6 +19,18 @@ darwin-arm64. Vite 7 is Rollup-based, mature, and what `vite-plugin-pwa` is
 tested against. A bleeding-edge bundler is a bad trade in a project meant to last
 years.
 
+**No component library, and no router or animation library either.** An iOS look
+from a library is that library's idea of iOS, a version or two behind, and every
+app built on it looks alike; the myth would have been fighting it. What the app
+needs is small: a sheet, a menu, a dialog, a swipe, a tab bar (`src/ui/kit/`). The
+slide between screens is the browser's own View Transitions, which costs no code
+in the bundle and falls back to no slide at all.
+
+**Text and figures are set in the phone's own faces.** v0.5 shipped a book serif
+in twelve files, 380 KB of the precache, and still did not look like it belonged
+on the phone. New York, which is on every iPhone, does the same work for nothing.
+Only the inscriptions' face ships (`UI.md`, Identity).
+
 ## Storage
 
 How it works is the code in `src/storage/`, mapped in `DATA.md` (Source layout),
@@ -311,6 +323,12 @@ mode it needs a rule for what "last time" means when you miss a session, run the
 exercise twice in a week, or change templates — and every answer is wrong
 sometimes.
 
+A progression is instead written out once, when the lifter plans the block: a
+scheme ("+2.5 kg a week, the last a deload") makes the templates of the coming
+weeks, each holding its own concrete targets (`src/ui/progression.ts`). The
+scheme itself is not stored, so the log's format is unchanged, and a missed
+session changes nothing in the weeks after it.
+
 ## Durability is a feature, not a caveat
 
 See `docs/DURABILITY.md`. Deleting an installed app deletes its storage, the same
@@ -335,6 +353,14 @@ The app is served from `https://matheus-ft.github.io/sisyphos/`, and the GitHub
 token lives in that origin's storage. Every GitHub Pages site under
 `matheus-ft.github.io` shares the origin, so the JavaScript of any of them could
 read the token.
+
+**The page names what it may run and where it may talk to.** A Content-Security-Policy
+allows the app's own files and GitHub's API and nothing else: text that turned out
+to be a script would not run, and code that got in with a dependency would have no
+server of its own to call. It is a second lock, not the only one, since such code
+could still use GitHub's API. Pages sets no headers, so the policy is in the page
+(`vite.config.ts`). It does nothing about another site on the same origin, which is
+why the next rule stands.
 
 **It stays there while it is the only Pages site on that account.** It is today,
 so the risk is nil, and moving costs a setup on every device.

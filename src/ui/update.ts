@@ -19,18 +19,21 @@ export function showUpdateNotice({ waiting, inSession, takeover = false }: Updat
 /**
  * What this tab does when a new service worker takes over. The library reloads
  * every open tab at that moment, whichever one the lifter tapped Reload in, so
- * a tab left running a session must decide for itself: only the tab that asked,
- * or one with nothing live, reloads now.
+ * a tab must decide for itself: only the one that asked, or one out of sight
+ * with nothing live in it, reloads now. One on screen may hold a half-filled
+ * form, so it offers the reload instead.
  */
 export function onTakeover({
   tapped,
   inSession,
+  hidden,
 }: {
   tapped: boolean;
   inSession: boolean;
+  hidden: boolean;
 }): 'reload' | 'wait' {
-  return tapped || !inSession ? 'reload' : 'wait';
+  return tapped || (hidden && !inSession) ? 'reload' : 'wait';
 }
 
-/** How often a long-open app asks whether a new version exists: a launch does it too. */
+/** The least time between two looks for a new version, by an app that stays open for days. */
 export const CHECK_EVERY_MS = 60 * 60 * 1000;

@@ -34,6 +34,9 @@ const done = (warmup = false): PerformedSet => ({
   notes: null,
 });
 
+const localIso = (d: Date) =>
+  [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+
 describe('dates as the copy writes them', () => {
   it('writes the long date, the short one and the weekday', () => {
     expect(longDate('2026-10-04')).toBe('Sunday 4 October');
@@ -42,6 +45,32 @@ describe('dates as the copy writes them', () => {
     expect(weekdayShort('2026-10-01')).toBe('THU');
     expect(dayOfMonth('2026-10-01')).toBe(1);
     expect(dayAndMonth('2026-09-28')).toBe('28 September');
+  });
+
+  it('writes every date as toLocaleDateString does', () => {
+    const forms: [(date: string) => string, Intl.DateTimeFormatOptions][] = [
+      [longDate, { weekday: 'long', day: 'numeric', month: 'long' }],
+      [shortDate, { day: 'numeric', month: 'short' }],
+      [weekday, { weekday: 'long' }],
+      [dayAndMonth, { day: 'numeric', month: 'long' }],
+    ];
+    for (let day = 0; day < 800; day++) {
+      const at = new Date(2026, 0, 1 + day, 12);
+      const date = localIso(at);
+      for (const [write, options] of forms) {
+        expect(write(date)).toBe(at.toLocaleDateString('en-GB', options));
+      }
+      expect(weekdayShort(date)).toBe(
+        at.toLocaleDateString('en-GB', { weekday: 'short' }).toUpperCase(),
+      );
+    }
+  });
+
+  it('writes Invalid Date for what is not a date, rather than throwing', () => {
+    for (const write of [longDate, shortDate, weekday, dayAndMonth]) {
+      expect(write('')).toBe('Invalid Date');
+    }
+    expect(weekdayShort('')).toBe('INVALID DATE');
   });
 
   it('keys a week by its Monday', () => {
@@ -92,7 +121,7 @@ describe('what a session holds', () => {
 
   it('writes the program label, dropping empty parts', () => {
     expect(programLabel({ name: 'Rebuild', block: 2, week: 3, day: 1, weekday: 'sunday' })).toBe(
-      'Rebuild · block 2 · week 3 · day 1 · Sun',
+      'Rebuild, block 2, week 3, day 1, Sun',
     );
     expect(programLabel({ name: null, block: null, week: 3, day: null, weekday: null })).toBe(
       'week 3',

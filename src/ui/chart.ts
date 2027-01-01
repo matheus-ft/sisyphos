@@ -6,25 +6,31 @@ import { addMonths, daysBetween, MONTH_NAMES } from '../metrics/dates';
  * strata cut into the ground beneath it. Pure numbers and path strings, so the
  * chart can be tested; `progress/HillChart.svelte` only paints them.
  *
- * Units are the drawing's own (viewBox 0 0 343 204), which the card scales.
+ * Units are the drawing's own (viewBox 0 0 358 214), which the card scales.
  */
 
 export const CHART = {
-  width: 343,
-  height: 204,
-  /** The plot, inside the room the right-hand figures and the month names need. */
-  left: 8,
-  right: 296,
-  top: 14,
-  bottom: 176,
-  /** Figures at the right are right-aligned here. */
-  labelX: 341,
-  /** The baseline of the month names. */
-  monthY: 196,
+  width: 358,
+  height: 214,
+  /** The plot: from the card's edge to the room the right-hand figures need. */
+  left: 0,
+  right: 304,
+  /** The highest tick; above it, room for the stone. */
+  top: 24,
+  /** The lowest tick, above the baseline, so the lowest day still stands on some ground. */
+  floor: 158,
+  bottom: 188,
+  /** Figures at the right are right-aligned here, clear of the stone on the last day. */
+  labelX: 346,
+  /** The baseline of the month names, under the hill. */
+  monthY: 206,
 } as const;
 
+/** The names of the first months are left out where the card's edge would cut them. */
+const MONTH_MARGIN = 16;
+
 /** How far below the line each incised stratum runs. */
-export const STRATA_OFFSETS = [12, 24, 36, 48] as const;
+export const STRATA_OFFSETS = [13, 27] as const;
 
 export interface Point {
   x: number;
@@ -79,8 +85,8 @@ export function valueScale(values: readonly number[]): {
   ticks: number[];
   y: (v: number) => number;
 } {
-  const ticks = niceTicks(Math.min(...values), Math.max(...values));
-  return { ticks, y: scaleLinear(ticks[0], ticks[ticks.length - 1], CHART.bottom, CHART.top) };
+  const ticks = niceTicks(Math.min(...values), Math.max(...values), 3);
+  return { ticks, y: scaleLinear(ticks[0], ticks[ticks.length - 1], CHART.floor, CHART.top) };
 }
 
 /**
@@ -129,6 +135,40 @@ export function monotonePath(points: readonly Point[]): string {
   return d;
 }
 
+/** The least room, across the plot, between two peaks that can still be told apart. */
+const PEAK_ROOM = 7;
+
+/**
+ * The points the line runs through: all of them while there is room, else the
+ * highest in each stretch of `room`. Years of heavy and light days drawn one by
+ * one are a thicket; their peaks are the hill. The first and the last always
+ * stay, since the hill begins at one and the stone rests on the other.
+ */
+export function ridgeOf(points: readonly Point[], room = PEAK_ROOM): Point[] {
+  const n = points.length;
+  if (n < 3 || (points[n - 1].x - points[0].x) / (n - 1) >= room) return [...points];
+  const peaks = new Map<number, Point>();
+  for (const p of points.slice(1, -1)) {
+    const at = Math.floor((p.x - points[0].x) / room);
+    const held = peaks.get(at);
+    if (!held || p.y < held.y) peaks.set(at, p);
+  }
+  return [points[0], ...peaks.values(), points[n - 1]];
+}
+
+/**
+ * The record days as marks. One the thinned line passes by keeps its mark, at
+ * its own height in the ground: every record is there, and those at a peak lead.
+ */
+export function recordSpots(
+  points: readonly Point[],
+  isRecord: (index: number) => boolean,
+  ridge: readonly Point[],
+): (Point & { onRidge: boolean })[] {
+  const peaks = new Set(ridge);
+  return points.flatMap((p, i) => (isRecord(i) ? [{ ...p, onRidge: peaks.has(p) }] : []));
+}
+
 /** The ground under the line, down to the baseline. */
 export function areaPath(points: readonly Point[], baseline: number = CHART.bottom): string {
   if (points.length < 2) return '';
@@ -144,6 +184,15 @@ export function strataPaths(
 ): string[] {
   if (points.length < 2) return [];
   return offsets.map((dy) => monotonePath(points.map((p) => ({ x: p.x, y: p.y + dy }))));
+}
+
+/**
+ * Many dots as one path: moves of no length, which round caps draw as dots. A
+ * lift trained for years has thousands of sets, too many for an element each.
+ */
+export function dotsPath(points: readonly Point[]): string {
+  const f = (v: number) => Math.round(v * 10) / 10;
+  return points.map((p) => `M${f(p.x)},${f(p.y)}h0`).join('');
 }
 
 /**
@@ -189,16 +238,11 @@ export function toChartX(clientX: number, boxLeft: number, boxWidth: number): nu
   return boxWidth === 0 ? 0 : ((clientX - boxLeft) / boxWidth) * CHART.width;
 }
 
-/** Where a pointer at `clientY` falls in the drawing's own units. */
-export function toChartY(clientY: number, boxTop: number, boxHeight: number): number {
-  return boxHeight === 0 ? 0 : ((clientY - boxTop) / boxHeight) * CHART.height;
-}
-
 const SHORT_MONTHS = MONTH_NAMES.map((m) => m.slice(0, 3));
 
 export interface MonthMark {
   x: number;
-  /** "Apr" (the drawing sets it in caps). */
+  /** "Apr" */
   label: string;
   /** January also names the year, so a long range stays legible. */
   year: number | null;
@@ -222,15 +266,6 @@ export function monthMarks(from: IsoDate, to: IsoDate, max = 7): MonthMark[] {
     .map((date) => {
       const [y, m] = date.split('-').map(Number);
       return { x: x(date), label: SHORT_MONTHS[m - 1], year: m === 1 ? y : null };
-    });
-}
-
-/**
- * Where a tooltip's left edge goes, in px of a card `container` wide: left of
- * the crosshair when it fits, else right of it, and always inside the card.
- */
-export function tooltipLeft(crossX: number, tip: number, container: number, gap = 10): number {
-  const left = crossX - gap - tip;
-  const place = left >= 4 ? left : crossX + gap;
-  return Math.max(4, Math.min(place, container - tip - 4));
+    })
+    .filter((m) => m.x >= CHART.left + MONTH_MARGIN);
 }

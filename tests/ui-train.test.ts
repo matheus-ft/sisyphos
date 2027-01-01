@@ -3,16 +3,21 @@ import exercisesCsv from '../src/library/exercises.csv?raw';
 import musclesCsv from '../src/library/muscles.csv?raw';
 import { parseExercises, parseMuscles } from '../src/library/parse';
 import type { Session } from '../src/model';
+import { programLabel } from '../src/ui/format';
 import { newSession } from '../src/ui/session';
 import { setLabel, addTemplateExercise, newTemplate } from '../src/ui/template';
 import {
-  firstSessionOfWeek,
   isPlanned,
   lastFinished,
   lastSessionLine,
+  nextPlan,
+  planDay,
   plansOf,
   sessionName,
   templateLine,
+  templatePlace,
+  toldApart,
+  weekDays,
 } from '../src/ui/train';
 
 const muscles = parseMuscles(musclesCsv);
@@ -108,22 +113,69 @@ describe('the last session', () => {
         })),
       },
     ];
-    expect(lastSessionLine(friday, TODAY)).toBe('Last session Friday · 54 min · 7 sets');
-    expect(lastSessionLine(friday, '2026-10-03')).toBe('Last session yesterday · 54 min · 7 sets');
-    expect(lastSessionLine(friday, '2026-10-15')).toBe('Last session 2 October · 54 min · 7 sets');
+    expect(lastSessionLine(friday, TODAY)).toBe('Last session Friday, 54 min, 7 sets');
+    expect(lastSessionLine(friday, '2026-10-03')).toBe('Last session yesterday, 54 min, 7 sets');
+    expect(lastSessionLine(friday, '2026-10-15')).toBe('Last session 2 October, 54 min, 7 sets');
   });
 
   it('leaves out minutes it cannot know', () => {
     const past = { ...finished('p', '2026-10-02'), time_precision: 'date_only' as const };
-    expect(lastSessionLine(past, TODAY)).toBe('Last session Friday · 0 sets');
+    expect(lastSessionLine(past, TODAY)).toBe('Last session Friday, 0 sets');
   });
 });
 
-describe('the first session of a week', () => {
-  it('is until one is started this week', () => {
-    expect(firstSessionOfWeek([finished('last', '2026-10-02')], TODAY)).toBe(true);
-    expect(firstSessionOfWeek([finished('this', TODAY)], TODAY)).toBe(false);
-    expect(firstSessionOfWeek([session('plan', TODAY)], TODAY)).toBe(true);
+describe('the plan put first', () => {
+  const next = (...dates: string[]) =>
+    nextPlan(
+      plansOf(
+        dates.map((d) => session(d, d)),
+        TODAY,
+      ),
+    )?.id;
+
+  it('is today’s, else the soonest to come', () => {
+    expect(next('2026-10-20', '2026-10-07', TODAY, '2026-10-01')).toBe(TODAY);
+    expect(next('2026-10-20', '2026-10-07', '2026-10-01')).toBe('2026-10-07');
+    expect(next('2026-10-20', '2026-10-01')).toBe('2026-10-20');
+  });
+
+  it('is one missed only when nothing is to come, the latest missed first', () => {
+    expect(next('2026-09-01', '2026-10-01')).toBe('2026-10-01');
+    expect(next()).toBeUndefined();
+  });
+
+  it('says when it is for', () => {
+    expect(planDay(TODAY, TODAY)).toBe('Today');
+    expect(planDay('2026-10-06', TODAY)).toBe('Tomorrow');
+    expect(planDay('2026-10-09', TODAY)).toBe('Friday 9 October');
+    expect(planDay('2026-10-01', TODAY)).toBe('Thursday 1 October, not started');
+  });
+});
+
+describe('the week', () => {
+  it('runs Sunday to Saturday around today, with what is on each day', () => {
+    const days = weekDays([finished('done', '2026-10-04'), session('plan', '2026-10-09')], TODAY);
+    expect(days.map((d) => d.day)).toEqual([4, 5, 6, 7, 8, 9, 10]);
+    expect(days.map((d) => d.today)).toEqual([false, true, false, false, false, false, false]);
+    expect(days[0].sessions).toEqual(['done']);
+    expect(days[5].planned).toEqual(['plan']);
+  });
+
+  it('crosses the end of a month and of a year', () => {
+    expect(weekDays([], '2026-12-31').map((d) => d.date)).toEqual([
+      '2026-12-27',
+      '2026-12-28',
+      '2026-12-29',
+      '2026-12-30',
+      '2026-12-31',
+      '2027-01-01',
+      '2027-01-02',
+    ]);
+    expect(weekDays([], '2027-01-01')[0].date).toBe('2026-12-27');
+  });
+
+  it('tells sessions of the same name apart in a day’s menu', () => {
+    expect(toldApart(['Squat', 'Bench', 'Squat'])).toEqual(['Squat', 'Bench', 'Squat (2)']);
   });
 });
 
@@ -163,8 +215,17 @@ describe('a template in a list', () => {
     const one = addTemplateExercise(t, squat);
     expect(templateLine(one)).toBe('1 exercise');
     expect(templateLine(addTemplateExercise(one, row))).toBe('2 exercises');
-    expect(templateLine(setLabel(one, { name: 'Rebuild', block: 2, week: 3, day: 1 }))).toBe(
-      'Rebuild · block 2 · week 3 · day 1',
+    const labelled = setLabel(one, { name: 'Rebuild', block: 2, week: 3, day: 1 });
+    expect(templateLine(labelled)).toBe(programLabel(labelled.label));
+  });
+
+  it('shows only its place inside its program’s folder', () => {
+    const t = newTemplate({ id: 'x', name: 'Squat day', at: new Date() });
+    const label = { name: 'Rebuild', block: 2 };
+    expect(templatePlace(setLabel(t, { ...label, week: 6, day: 1, weekday: 'monday' }))).toBe(
+      'Week 6, day 1, Mon',
     );
+    expect(templatePlace(setLabel(t, { ...label, day: 2 }))).toBe('Day 2');
+    expect(templatePlace(setLabel(addTemplateExercise(t, squat), label))).toBe('1 exercise');
   });
 });

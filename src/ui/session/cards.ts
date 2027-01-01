@@ -72,7 +72,7 @@ export function lastSummary(last: ExerciseInstance | null, exercise?: Exercise):
   return top ? formatSet(top, exercise) : null;
 }
 
-/** The RPE the first working set not yet done aims at: "@ 8", or "@ 7-8"; null without a target. */
+/** The RPE the first working set not yet done aims at: "@ 8", or "@ 7–8"; null without a target. */
 export function targetRpeText(instance: ExerciseInstance): string | null {
   const next = instance.performed.find((s) => !s.is_warmup && s.state !== 'done');
   const p = instance.prescribed.find((x) => x.id === next?.prescribed_id);
@@ -119,7 +119,7 @@ export function recordNote(reps: number[]): string | null {
 }
 
 /**
- * The line of an upcoming card: "3 × 8 · last 110 × 8 @ 7". A card some of
+ * The line of an upcoming card: "3 × 8, last 110 × 8 @ 7". A card some of
  * whose sets are done (the lifter went ahead and came back) says how far it got.
  */
 export function upcomingLine(instance: ExerciseInstance, last: string | null): string {
@@ -136,7 +136,7 @@ export function upcomingLine(instance: ExerciseInstance, last: string | null): s
   if (done > 0) head = `${done} of ${n} done`;
   else if (n === 0) head = 'No sets yet';
   else head = reps ? `${n} × ${reps}` : `${n} ${n === 1 ? 'set' : 'sets'}`;
-  return last ? `${head} · last ${last}` : head;
+  return last ? `${head}, last ${last}` : head;
 }
 
 /**

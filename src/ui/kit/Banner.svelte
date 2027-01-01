@@ -6,15 +6,15 @@
   import Icon, { type IconName } from './Icon.svelte';
 
   /**
-   * A full-width notice: a 4px rule and a glyph in the state's colour, one line
-   * of text and at most one action. A conflict banner cannot be dismissed; it
+   * A notice over the tab bar: a glyph in the state's colour, a line of text and
+   * at most one action. A conflict banner cannot be dismissed; it
    * stays until no conflict is left.
    */
 
   interface Props {
     kind: BannerKind;
     text: string;
-    /** A caps link at the right: "Review", "Ask". */
+    /** At the right: "Review", "Reload". */
     action?: { label: string; href?: string; onclick?: () => void };
   }
   let { kind, text, action }: Props = $props();
@@ -27,7 +27,7 @@
   };
 </script>
 
-<div class="banner {kind}" role="status">
+<div class="banner glass {kind}" role="status">
   <Icon name={GLYPH[kind]} />
   <span class="grow">{text}</span>
   {#if action?.href}
@@ -43,51 +43,38 @@
     align-items: center;
     gap: var(--space-3);
     min-height: 52px;
-    padding: 6px 6px 6px 14px;
-    border-left: 4px solid var(--warning);
-    background: var(--warning-wash);
-    color: var(--ink);
+    padding: 6px 6px 6px var(--space-4);
+    border-radius: 26px;
     font-size: var(--fs-meta);
-    line-height: 1.3;
-  }
-
-  .banner :global(.ico) {
-    color: var(--warning);
-  }
-
-  .info,
-  .offline {
-    border-left-color: var(--line-strong);
-    background: var(--surface);
-  }
-
-  .info :global(.ico),
-  .offline :global(.ico) {
-    color: var(--ink-2);
-  }
-
-  .done {
-    border-left-color: var(--success);
-    background: var(--success-wash);
-  }
-
-  .done :global(.ico) {
-    color: var(--success);
+    line-height: var(--lh-snug);
   }
 
   .grow {
     flex: 1;
+    min-width: 0;
   }
 
   .act {
     display: inline-flex;
     align-items: center;
     min-height: var(--tap);
-    padding: 0 10px;
+    padding: 0 var(--space-3);
+    border-radius: var(--radius-pill);
     color: var(--accent);
-    font: var(--fw-display) var(--fs-label) / 1 var(--font-display);
-    letter-spacing: var(--ls-caps);
-    text-transform: uppercase;
-    text-decoration: none;
+    font-weight: var(--fw-strong);
+  }
+  .act:active {
+    background: var(--fill);
+  }
+
+  .conflict > :global(.ico) {
+    color: var(--warning);
+  }
+  .offline > :global(.ico),
+  .info > :global(.ico) {
+    color: var(--ink-2);
+  }
+  .done > :global(.ico) {
+    color: var(--success);
   }
 </style>

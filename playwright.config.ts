@@ -24,9 +24,18 @@ export default defineConfig({
     hasTouch: true,
     trace: 'retain-on-failure',
   },
-  webServer: {
-    command: 'npx vite --port 4173 --strictPort',
-    url: 'http://localhost:4173',
-    reuseExistingServer: !ci,
-  },
+  webServer: [
+    {
+      command: 'npx vite --port 4173 --strictPort',
+      url: 'http://localhost:4173',
+      reuseExistingServer: !ci,
+    },
+    {
+      // The app as it ships, for policy.e2e.ts; beside dist/, so a test never replaces a build.
+      command:
+        'npx vite build --outDir test-results/dist && npx vite preview --outDir test-results/dist --port 4174 --strictPort',
+      url: 'http://localhost:4174',
+      reuseExistingServer: false,
+    },
+  ],
 });

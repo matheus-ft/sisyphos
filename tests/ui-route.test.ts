@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   AGORA_PAGES,
-  PROGRESS_VIEWS,
+  isRoot,
+  navOf,
   parseRoute,
+  PROGRESS_VIEWS,
+  rootOf,
   routeHash,
   sameRoute,
   tabOf,
@@ -20,6 +23,7 @@ const every: Route[] = [
   { name: 'session', id: '2026-10-04-k3f9' },
   { name: 'finish', id: '2026-10-04-k3f9' },
   { name: 'template', id: 'squat-day-k3f9' },
+  { name: 'program', id: 'Off-season 2026/27' },
   { name: 'exercise', id: 'low_bar_squat' },
 ];
 
@@ -72,6 +76,7 @@ describe('a route and its hash', () => {
   it('lands on Train for what it does not know', () => {
     for (const hash of [
       '#/nowhere',
+      '#/program',
       '#/session',
       '#/template/',
       '#/exercise',
@@ -98,6 +103,7 @@ describe('the tab a route belongs to', () => {
     expect(tabOf({ name: 'session', id: 'a' })).toBe('train');
     expect(tabOf({ name: 'finish', id: 'a' })).toBe('train');
     expect(tabOf({ name: 'template', id: 'a' })).toBe('train');
+    expect(tabOf({ name: 'program', id: 'a' })).toBe('train');
     expect(tabOf({ name: 'history' })).toBe('history');
     expect(tabOf({ name: 'exercise', id: 'a' })).toBe('history');
     expect(tabOf({ name: 'progress', view: 'strength' })).toBe('progress');
@@ -109,5 +115,30 @@ describe('two routes', () => {
   it('are the same screen when their hashes are', () => {
     expect(sameRoute({ name: 'progress', view: 'body' }, parseRoute('#/progress'))).toBe(true);
     expect(sameRoute({ name: 'session', id: 'a' }, { name: 'finish', id: 'a' })).toBe(false);
+  });
+});
+
+describe("a tab's own screen", () => {
+  it('is where nothing is behind: Progress whatever its view, More without a page', () => {
+    for (const tab of ['train', 'history', 'progress', 'more'] as const) {
+      expect(isRoot(rootOf(tab))).toBe(true);
+      expect(tabOf(rootOf(tab))).toBe(tab);
+    }
+    expect(isRoot({ name: 'progress', view: 'strength', exercise: 'bench' })).toBe(true);
+    expect(isRoot({ name: 'more', page: 'sync' })).toBe(false);
+    expect(isRoot({ name: 'session', id: 'a' })).toBe(false);
+  });
+});
+
+describe('how a screen comes and goes', () => {
+  it('brings a session up over the app and puts it down again', () => {
+    expect(navOf({ name: 'train' }, { name: 'session', id: 'a' }, 'on')).toBe('present');
+    expect(navOf({ name: 'session', id: 'a' }, { name: 'train' }, 'back')).toBe('dismiss');
+    expect(navOf({ name: 'finish', id: 'a' }, { name: 'train' }, 'on')).toBe('dismiss');
+  });
+
+  it('slides any other screen in from the one it was opened from, and back', () => {
+    expect(navOf({ name: 'history' }, { name: 'exercise', id: 'bench' }, 'on')).toBe('push');
+    expect(navOf({ name: 'exercise', id: 'bench' }, { name: 'history' }, 'back')).toBe('pop');
   });
 });

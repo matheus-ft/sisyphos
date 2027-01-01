@@ -1,171 +1,211 @@
 <script lang="ts">
+  import type { Exercise, Id, IsoDate } from '../../model';
   import { app } from '../app.svelte';
-  import { formatMinutes, programLabel, sessionMinutes, dayOfMonth, weekdayShort } from '../format';
+  import { dayOfMonth, longDate, programLabel, weekday } from '../format';
   import type { HistoryRow } from '../history';
-  import { e1rmText, exerciseSummary, filteredLead } from '../history-view';
+  import { filteredLead, liftBests, otherExercises, rowState, rowTime } from '../history-view';
+  import Icon from '../kit/Icon.svelte';
   import Laurel from '../kit/Laurel.svelte';
+  import { longpress } from '../kit/longpress';
+  import SwipeRow from '../kit/SwipeRow.svelte';
+  import { openMenu, type MenuItem } from '../overlays.svelte';
+  import { sessionName } from '../train';
 
   /**
-   * One session in the list: the day, its program label, what was done (or,
-   * filtered, that exercise's best set), how long it took, and the marks that
-   * need a second look: pending sets, a record.
+   * One session in a list: the day, its name, its place in the program and the
+   * best set of each main lift (or, filtered, of that exercise), a laurel for a
+   * record, then quietly the other exercises, how long it took and what is
+   * unusual about it. A tap opens it; a swipe or a hold offers it again.
    */
   interface Props {
     row: HistoryRow;
-    names: ReadonlyMap<string, string>;
+    byId: ReadonlyMap<Id, Exercise>;
     /** The filter's exercise; the row then speaks only of it. */
-    exerciseId: string | null;
+    exerciseId: Id | null;
     record: boolean;
+    bodyweightAt: (date: IsoDate) => number | null;
+    /** Briefly lit: the day tapped on the calendar. */
+    lit?: boolean;
   }
-  let { row, names, exerciseId, record }: Props = $props();
+  let { row, byId, exerciseId, record, bodyweightAt, lit = false }: Props = $props();
 
   const session = $derived(row.session);
-  const label = $derived(programLabel(session.label));
-  const minutes = $derived(sessionMinutes(session));
-  const live = $derived(session.started_at !== null && session.ended_at === null);
-  const best = $derived(exerciseId ? row.best : null);
-  /** The italic line over the main one: the program label, or the filter's count. */
-  const lead = $derived(exerciseId ? filteredLead(row, exerciseId) : label);
-  const main = $derived(exerciseId ? (label ?? 'No sets yet') : exerciseSummary(session, names));
+  const name = $derived(sessionName(session, app.library));
+  const state = $derived(rowState(row));
+  const bests = $derived(exerciseId ? [] : liftBests(session, byId, bodyweightAt));
+  const others = $derived(exerciseId ? null : otherExercises(session, byId, bests));
+  const time = $derived(rowTime(row));
+  // The row leads with the day it was; the label's weekday would only say it again, or contradict it.
+  const label = $derived(programLabel({ ...session.label, weekday: null }));
+  const again: MenuItem & { icon: 'refresh' } = {
+    label: 'Do again',
+    icon: 'refresh',
+    // A plan for today, as from the session's own menu: nothing starts until Start.
+    onselect: () => void app.create(session, { planned: true }),
+  };
+  const finished = $derived(session.ended_at !== null);
 </script>
 
-<li class="row-link">
-  <button onclick={() => app.openSession(session)}>
-    <span class="day" class:planned={row.planned}>
-      <span class="num">{dayOfMonth(session.date)}</span>
-      <span class="wd caps">{weekdayShort(session.date)}</span>
-    </span>
-    <!-- Each line keeps its own right-hand side, so the label is cut only by
-         the duration beside it, never by the marks beneath. -->
-    <span class="grow">
-      {#if lead}
-        <span class="line">
-          <span class="s">{lead}</span>
-          {@render aside()}
-        </span>
-      {/if}
-      <span class="line">
-        {#if best}
-          <span class="t best">{best.text}</span>
-        {:else}
-          <span class="t what">{main}</span>
-        {/if}
-        {#if !lead}{@render aside()}{/if}
-        {@render marks()}
+<li class:lit data-session={session.id}>
+  <SwipeRow actions={finished ? [again] : []}>
+    <button
+      class="open"
+      use:longpress={(el) => finished && openMenu(el, [[again]], { title: longDate(session.date) })}
+      onclick={() => app.openSession(session)}
+    >
+      <span class="day" class:planned={row.planned}>
+        <span class="visually-hidden">{longDate(session.date)}, </span>
+        <span class="wd" aria-hidden="true">{weekday(session.date).slice(0, 3)}</span>
+        <span class="num figure-num" aria-hidden="true">{dayOfMonth(session.date)}</span>
       </span>
-    </span>
-  </button>
+      <span class="body">
+        <span class="head">
+          {#if exerciseId && row.best}
+            <span class="what tabular">{row.best.text}</span>
+          {:else}
+            <span class="what">{name}</span>
+          {/if}
+          {#if record}<Laurel size={18} label="Set a record" />{/if}
+        </span>
+        {#if exerciseId}<span class="second">{filteredLead(row, exerciseId)}</span>{/if}
+        {#if label}<span class="quiet cut">{label}</span>{/if}
+        {#if bests.length}
+          <span class="bests">
+            {#each bests as best (best.exerciseId)}
+              <span class="lift">{best.name}</span>
+              <span class="tabular">{best.text}</span>
+            {/each}
+          </span>
+        {/if}
+        {#if others || time}
+          <span class="foot quiet">
+            {#if others}<span class:cut={!row.planned}>{others}</span>{/if}
+            {#if time}<span class="time">{time}</span>{/if}
+          </span>
+        {/if}
+        {#if state && !(exerciseId && row.planned)}
+          <span class="second" class:live={!finished && !row.planned}>{state}</span>
+        {/if}
+      </span>
+      <span class="chev"><Icon name="chev" size={14} /></span>
+    </button>
+  </SwipeRow>
 </li>
 
-{#snippet aside()}
-  {#if live}
-    <span class="r live">in progress</span>
-  {:else if row.planned && !exerciseId}
-    <span class="r plan">planned</span>
-  {:else if best?.e1rm != null}
-    <span class="r e1rm">e1RM {e1rmText(best.e1rm)}</span>
-  {:else if !exerciseId && minutes !== null}
-    <span class="r">{formatMinutes(minutes)}</span>
-  {/if}
-{/snippet}
-
-{#snippet marks()}
-  {#if (row.pendingSets > 0 && !row.planned) || record}
-    <span class="r marks">
-      {#if row.pendingSets > 0 && !row.planned}
-        <span class="pending"><i></i>{row.pendingSets} pending</span>
-      {/if}
-      {#if record}<Laurel label="Set a record" />{/if}
-    </span>
-  {/if}
-{/snippet}
-
 <style>
-  /* Heavy on the figures: the day is what the eye scans down the list for. */
+  li {
+    display: block;
+    padding: 0;
+    scroll-margin: calc(var(--bar-h) + 40px) 0 24px;
+  }
+  /* The rule between rows starts with the words, past the day. */
+  li::before {
+    left: 70px;
+  }
+
+  .open {
+    display: grid;
+    grid-template-columns: 42px minmax(0, 1fr) 14px;
+    align-items: start;
+    gap: var(--space-3);
+    width: 100%;
+    padding: 13px var(--space-4) 14px;
+    background: var(--surface);
+    text-align: left;
+    transition: background-color var(--dur-fast);
+  }
+  .open:active,
+  .lit .open {
+    background: color-mix(in srgb, var(--ink) 7%, var(--surface));
+  }
+  .lit .open {
+    transition-duration: var(--dur-enter);
+  }
+
   .day {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    align-items: center;
-    width: 44px;
+    display: grid;
+    justify-items: center;
+    gap: 3px;
   }
-
-  .num {
-    font: var(--fw-num) 1.5rem / 1 var(--font-num);
-  }
-
   .wd {
-    margin-top: 3px;
-    font-size: 0.65625rem;
-    color: var(--muted);
+    font-size: var(--fs-foot);
+    line-height: 1.2;
+    color: var(--ink-2);
   }
-
-  /* A plan has not happened yet: the calendar's dashed ring, here as a muted day. */
+  .num {
+    font-size: 24px;
+  }
   .planned .num {
     color: var(--ink-2);
   }
 
+  .body {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
   .what {
+    font-size: var(--fs-body);
+    font-weight: var(--fw-strong);
+    line-height: var(--lh-snug);
+  }
+  .what.tabular {
+    font-size: 19px;
+  }
+  .head :global(.laurel) {
+    margin-block: -2px;
+  }
+
+  .bests {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px var(--space-2);
+    font-size: var(--fs-meta);
+    line-height: var(--lh-snug);
+  }
+  .lift {
     overflow: hidden;
+    color: var(--ink-2);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
 
-  .best {
-    font: var(--fw-num) var(--fs-row) / var(--lh-snug) var(--font-num);
+  .quiet {
+    font-size: var(--fs-foot);
+    line-height: var(--lh-snug);
+    color: var(--ink-2);
   }
-
-  .line {
+  .cut {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .foot {
     display: flex;
-    align-items: baseline;
+    justify-content: space-between;
     gap: var(--space-3);
   }
-
-  .line > :first-child {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .r {
+  .time {
     flex: none;
-    font-size: var(--fs-meta);
-    color: var(--muted);
-    white-space: nowrap;
   }
 
+  .second {
+    font-size: var(--fs-meta);
+    line-height: var(--lh-snug);
+    color: var(--ink-2);
+  }
   .live {
     color: var(--accent);
-    font-style: italic;
+    font-weight: var(--fw-medium);
   }
 
-  .plan {
-    font-style: italic;
-    color: var(--ink-2);
-  }
-
-  .e1rm {
-    font-size: var(--fs-body);
-    font-weight: var(--fw-num);
-  }
-
-  .marks {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-  }
-
-  .pending {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-style: italic;
-    color: var(--ink-2);
-  }
-
-  .pending i {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--accent);
+  .chev {
+    align-self: center;
+    display: grid;
   }
 </style>

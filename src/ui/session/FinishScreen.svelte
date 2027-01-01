@@ -1,22 +1,16 @@
 <script lang="ts">
-  /**
-   * The finish screen, at `#/session/<id>/finish`, replacing the session once
-   * it is finished: the boulder arrives at the top, "The boulder is at the
-   * top.", the stats (minutes, sets, kg, records), each exercise's top set,
-   * the Camus line, then Share, Save as template and Done. The share card is
-   * drawn as the screen opens, so the tap that shares has its image ready: the
-   * share sheet only opens inside the tap.
-   */
   import { onMount } from 'svelte';
-  import type { Exercise, Session } from '../../model';
-  import { recordsSetInSession } from '../../metrics/records';
+  import { doneSets } from '../../metrics/workload';
+  import type { Session } from '../../model';
   import { app } from '../app.svelte';
   import Boulder from '../kit/Boulder.svelte';
   import Button from '../kit/Button.svelte';
+  import { dock } from '../kit/dock';
   import Icon from '../kit/Icon.svelte';
   import Laurel from '../kit/Laurel.svelte';
-  import Meander from '../kit/Meander.svelte';
-  import { overlays, promptDialog, showToast } from '../overlays.svelte';
+  import { painting } from '../looks.svelte';
+  import { promptDialog, showToast } from '../overlays.svelte';
+  import { askedOf, stressOf, stressText } from '../ponos';
   import {
     cardContent,
     defaultTemplateName,
@@ -25,80 +19,58 @@
     shareImage,
     summarise,
   } from '../sharecard';
+  import { sessionName } from '../train';
+  import { recordSetIds } from './cards';
+  import ConflictRow from './ConflictRow.svelte';
   import ShareSheet from './ShareSheet.svelte';
 
+  /**
+   * The session just finished: the boulder at the top, what the session came
+   * to, each exercise's best set. Done leaves for Train; a session finished too
+   * soon goes on from here.
+   */
   interface Props {
-    /** The session just finished (`ended_at` set). */
     session: Session;
-    library: Exercise[];
-    /** Every session, for the records set today. */
-    sessions: Session[];
-    /** Leaves for Train. */
-    ondone: () => void;
-    /** Saves the session as a template of this name. */
-    onsavetemplate: (name: string) => void | Promise<void>;
-    /**
-     * Told when the lifter taps Share, after the card is handled here. The
-     * screen draws and shares the card itself, so the shell needs nothing.
-     */
-    onshare?: () => void;
   }
-  let { session, library, sessions, ondone, onsavetemplate, onshare }: Props = $props();
+  let { session }: Props = $props();
 
-  const recordIds = $derived(
-    new Set(
-      recordsSetInSession(session, sessions, library, app.manualRecords).map((e) => e.set_id),
-    ),
-  );
-  const summary = $derived(summarise(session, library, recordIds));
+  const records = $derived(recordSetIds(session, app.current, app.library, app.manualRecords));
+  const summary = $derived(summarise(session, app.library, records));
 
-  // --- the share card ---------------------------------------------------------------
-
-  let card = $state.raw<Promise<Blob> | null>(null);
-  let cardBlob = $state.raw<Blob | null>(null);
-  let sheet = $state(false);
-
-  function draw(): void {
-    const drawing = renderShareCard(cardContent(session, summary));
-    card = drawing;
-    drawing.then(
-      (blob) => {
-        if (card === drawing) cardBlob = blob;
-      },
-      () => {
-        if (card === drawing) cardBlob = null;
-      },
-    );
-  }
-
-  onMount(() => {
-    draw();
-    // The card wears the colours of the mode it is drawn in, so a switch redraws it:
-    // the phone's, which matters under System, and the lifter's own choice.
-    const dark = window.matchMedia('(prefers-color-scheme: dark)');
-    dark.addEventListener('change', draw);
-    return () => dark.removeEventListener('change', draw);
+  const stress = $derived(stressOf(doneSets([session], app.library)));
+  const asked = $derived.by(() => {
+    const sets = askedOf(session, app);
+    return sets && stressOf(sets);
   });
 
-  let drawnTheme = app.prefs.theme;
-  $effect(() => {
-    if (app.prefs.theme === drawnTheme) return;
-    drawnTheme = app.prefs.theme;
-    draw();
+  /**
+   * The share card, drawn ahead: the share sheet opens only inside the tap that
+   * asks for it, so its image has to be ready. Not before the screen is up,
+   * though, which drawing it would hold back.
+   */
+  let card: Promise<Blob> | null = null;
+  let blob = $state.raw<Blob | null>(null);
+  let sheet = $state(false);
+  const draw = () =>
+    (card ??= renderShareCard(cardContent(session, summary), painting('summit', false)));
+
+  onMount(() => {
+    const timer = setTimeout(() => void draw().catch(() => (card = null)), 600);
+    return () => clearTimeout(timer);
   });
 
   async function share(): Promise<void> {
-    onshare?.();
-    let blob: Blob;
+    let image: Blob;
     try {
-      blob = await (card ?? renderShareCard(cardContent(session, summary)));
+      image = await draw();
     } catch {
+      card = null;
       showToast({ message: 'The card could not be drawn' });
       return;
     }
-    const outcome = await shareImage(blob, shareFileName(session.date), 'Sisyphos');
+    const outcome = await shareImage(image, shareFileName(session.date), 'Sisyphos');
     if (outcome === 'unsupported') {
-      cardBlob = blob;
+      blob = image;
       sheet = true;
     }
   }
@@ -110,196 +82,189 @@
       value: defaultTemplateName(session),
       confirmLabel: 'Save template',
     });
-    if (name) await onsavetemplate(name);
+    if (name) await app.saveAsTemplate(name);
   }
 </script>
 
-<article class="finish" class:toasting={overlays.toast !== null}>
-  <Meander color="var(--figure)" />
-  <Boulder size="hero" arrived label="The boulder at the top of the hill" />
-  <div class="body">
-    <h1>The boulder is at the top.</h1>
+<div class="scene glaze" class:painted={painting('summit')}>
+  {#if painting('summit')}
+    <img src={painting('summit')} alt="The boulder at the top of the hill" />
+  {:else}
+    <Boulder size="hero" arrived label="The boulder at the top of the hill" />
+  {/if}
+</div>
 
-    <dl class="stats">
-      {#each summary.stats as stat (stat.label)}
-        <div>
-          <dt class="caps">{stat.label}</dt>
-          <dd class="figure-num">
-            {#if stat.laurel}<Laurel size={20} />{/if}{stat.value}
-          </dd>
-        </div>
-      {/each}
-    </dl>
+<h1 class="inscription">The boulder is at the top.</h1>
+<p class="meta what">{sessionName(session, app.library)}</p>
 
-    {#if summary.rows.length > 0}
-      <ul class="tops">
-        {#each summary.rows as row (row.exercise_id)}
-          <li>
-            <span class="name">{row.name}</span>
-            <span class="leader" aria-hidden="true"></span>
-            <span class="set figure-num">
-              {#if row.record}<Laurel label="Record" />{/if}
-              {row.figures}{#if row.rpe}<span class="rpe"> @ {row.rpe}</span>{/if}
-            </span>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-
-    <p class="wit">
-      <span class="meta">One must imagine Sisyphos happy.</span>
-      <cite class="caps">Camus</cite>
-    </p>
-
-    <div class="acts">
-      <div class="pair">
-        <Button onclick={share}><Icon name="share" size="sm" /> Share</Button>
-        <Button onclick={saveTemplate}>Save as template</Button>
-      </div>
-      <Button variant="primary" bench full onclick={ondone}>Done</Button>
+<dl class="card stats" style:--n={summary.stats.length}>
+  {#each summary.stats as stat (stat.label)}
+    <div>
+      <dd class="figure-num">
+        {#if stat.laurel}<Laurel size={20} />{/if}{stat.value}
+      </dd>
+      <dt>{stat.label}</dt>
     </div>
-  </div>
-</article>
+  {/each}
+  {#if stress > 0}
+    <!-- On a line of its own: with a record there are four figures over it already. -->
+    <div class="cost">
+      <dd class="figure-num">{stressText(stress)}</dd>
+      <dt>stress{asked ? `, ${stressText(asked)} asked for` : ''}</dt>
+    </div>
+  {/if}
+</dl>
+
+<ConflictRow />
+
+{#if summary.rows.length}
+  <h2 class="sec">Best sets</h2>
+  <ul class="group">
+    {#each summary.rows as row (row.exercise_id)}
+      <li>
+        <span class="grow">{row.name}</span>
+        <span class="set tabular"
+          >{#if row.record}<Laurel label="Record" />{/if}{row.figures}{#if row.rpe}
+            <span class="rpe">@ {row.rpe}</span>{/if}</span
+        >
+      </li>
+    {/each}
+  </ul>
+{/if}
+
+<ul class="group acts">
+  <li class="row-link">
+    <button onclick={share}
+      ><span class="act"><Icon name="share" size={22} /></span><span class="grow">Share</span
+      ></button
+    >
+  </li>
+  <li class="row-link">
+    <button onclick={saveTemplate}
+      ><span class="act"><Icon name="list" size={22} /></span><span class="grow"
+        >Save as a template</span
+      ></button
+    >
+  </li>
+  <li class="row-link">
+    <button onclick={app.reopenSession}
+      ><span class="act"><Icon name="undo" size={22} /></span><span class="grow"
+        >Not finished, go back to it</span
+      ></button
+    >
+  </li>
+</ul>
+
+<p class="meta wit">One must imagine Sisyphos happy.<cite>Camus</cite></p>
+
+<div class="bottom" use:dock>
+  <Button variant="primary" bench full onclick={app.closeFinish}>Done</Button>
+</div>
 
 <ShareSheet
   open={sheet}
-  blob={cardBlob}
+  {blob}
   fileName={shareFileName(session.date)}
   onclose={() => (sheet = false)}
 />
 
 <style>
-  .finish {
-    display: flex;
-    flex-direction: column;
-    min-height: calc(100dvh - var(--safe-top) - var(--safe-bottom));
-    padding-top: var(--space-3);
-    color: var(--figure);
+  .scene {
+    padding-top: calc(var(--safe-top) + 26px);
+    border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+    overflow: hidden;
   }
-
-  .body {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    padding: var(--space-4) var(--gutter) var(--space-6);
-    color: var(--ink);
+  /* A painting goes up behind the phone's clock. */
+  .painted {
+    padding-top: 0;
+  }
+  .painted img {
+    display: block;
+    width: 100%;
+    height: calc(var(--safe-top) + 262px);
+    object-fit: cover;
+    object-position: 50% 88%;
   }
 
   h1 {
-    max-width: 300px;
-    margin: 0 auto;
+    max-width: 330px;
+    margin: var(--space-6) auto 0;
+    font-size: 30px;
     text-align: center;
-    text-transform: uppercase;
-    line-height: 1.3;
-    text-wrap: balance;
+  }
+  .what {
+    margin-top: var(--space-1);
+    text-align: center;
   }
 
   .stats {
     display: grid;
-    grid-auto-columns: 1fr;
-    grid-auto-flow: column;
-    margin: var(--space-4) 0 0;
-    border-block: var(--hairline) solid var(--line-strong);
+    grid-template-columns: repeat(var(--n), 1fr);
+    margin-block: var(--space-5) 0;
+    padding: var(--space-4) var(--space-2);
+    text-align: center;
   }
-
-  .stats div {
-    display: flex;
-    flex-direction: column-reverse;
-    align-items: center;
-    padding: var(--space-3) 0;
-  }
-
   .stats div + div {
     border-left: var(--hairline) solid var(--line);
   }
-
+  .stats .cost {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: baseline;
+    justify-content: center;
+    gap: 6px;
+    margin: var(--space-4) var(--space-2) 0;
+    padding-top: var(--space-3);
+    border-top: var(--hairline) solid var(--line);
+    border-left: 0;
+  }
   dd {
     display: flex;
     align-items: center;
+    justify-content: center;
     gap: var(--space-1);
     margin: 0;
-    font-size: 2rem;
+    font-size: 30px;
   }
-
   dt {
-    color: var(--muted);
-  }
-
-  .tops {
-    margin: var(--space-3) 0 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .tops li {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-2);
-    min-height: 44px;
-    padding: var(--space-2) 0;
-    border-bottom: var(--hairline) solid var(--line);
-  }
-
-  .name {
-    font-size: var(--fs-body);
-    font-weight: var(--fw-medium);
-  }
-
-  .leader {
-    flex: 1;
-    min-width: var(--space-4);
-    border-bottom: 1.5px dotted var(--line-strong);
-    transform: translateY(-3px);
+    margin-top: 4px;
+    font-size: var(--fs-foot);
+    color: var(--ink-2);
   }
 
   .set {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 1.125rem;
     white-space: nowrap;
   }
-
   .rpe {
-    color: var(--accent);
-  }
-
-  .wit {
-    margin: var(--space-5) 0 0;
-    text-align: center;
-  }
-
-  .wit .meta {
-    display: block;
-    font-size: var(--fs-meta);
-  }
-
-  .wit cite {
-    display: block;
-    margin-top: 2px;
-    font-style: normal;
-    color: var(--muted);
+    color: var(--ink-2);
   }
 
   .acts {
-    display: grid;
-    gap: var(--space-3);
-    margin-top: auto;
-    padding-top: var(--space-6);
+    margin-top: var(--space-6);
   }
 
-  /* A toast sits over the foot; the extra room lets Done scroll clear of it. */
-  .body {
-    transition: padding-bottom var(--dur-fast) var(--ease-out);
+  .wit {
+    margin: var(--space-6) var(--gutter-text) 0;
+    text-align: center;
+  }
+  cite {
+    display: block;
+    font-size: var(--fs-foot);
+    font-style: normal;
   }
 
-  .toasting .body {
-    padding-bottom: calc(var(--space-6) + 72px);
-  }
-
-  .pair {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--space-2);
+  .bottom {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: var(--z-tabbar);
+    max-width: 40rem;
+    margin: 0 auto;
+    padding: 24px var(--gutter) max(calc(var(--safe-bottom) + 2px), 16px);
+    background: linear-gradient(transparent, var(--ground) 24px);
   }
 </style>

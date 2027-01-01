@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "demo": "vite --mode demo --port 4180 --strictPort --open",
+    "demo:built": "vite build --mode demo --outDir test-results/demo && vite preview --outDir test-results/demo --port 4181 --strictPort --open",
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
@@ -40,7 +42,6 @@
   },
   "dependencies": {
     "@fontsource/cinzel": "^5.3.0",
-    "@fontsource/eb-garamond": "^5.3.0",
     "idb": "^8.0.3"
   }
 }

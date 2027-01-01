@@ -8,37 +8,41 @@ import { parseTemplate, serializeTemplate } from '../src/storage/formats';
 import {
   addTarget,
   addTemplateExercise,
-  duplicateTarget,
-  moveTarget,
+  draftTarget,
+  labelDraft,
+  moveTargetRow,
+  readBounds,
+  readDraft,
+  readLabel,
+  rowFigures,
+  setTargetRow,
+  targetRows,
+  withMode,
   editTarget,
-  exerciseHeadline,
-  exerciseLines,
   formatClock,
   formatRange,
   groupTemplates,
   loadModes,
   loadOf,
   loadPreview,
+  percentKilos,
   moveTemplateExercise,
   newTemplate,
   NO_PROGRAM_KEY,
-  openAfterMove,
-  openAfterRemove,
   parseOrdinal,
   parsePercent,
   parseRange,
   pinFolder,
   READERS,
-  removeTarget,
   removeTemplateExercise,
   rename,
-  restShown,
   setIntention,
   setLabel,
   setsSummary,
   setTemplateRest,
   stepTemplateRest,
   targetAmount,
+  undoTemplateChange,
   weekdayKey,
 } from '../src/ui/template';
 
@@ -96,13 +100,12 @@ describe('a template being built', () => {
     });
   });
 
-  it('adds a target copying the last, and removes targets, exercises, and renames', () => {
+  it('adds a target copying the last, removes exercises, and renames', () => {
     let t = addTemplateExercise(blank(), squat);
     t = editTarget(t, 0, 0, { amount: 140, reps: 5 }, 'weight');
     t = addTarget(t, 0, 'weight');
     expect(t.exercises[0].prescribed).toHaveLength(2);
     expect(t.exercises[0].prescribed[1]).toEqual(t.exercises[0].prescribed[0]);
-    expect(removeTarget(t, 0, 1).exercises[0].prescribed).toHaveLength(1);
     expect(removeTemplateExercise(t, 0).exercises).toEqual([]);
     expect(rename(t, 'Heavy squat').name).toBe('Heavy squat');
   });
@@ -198,6 +201,53 @@ const bench = library.find((e) => e.id === 'bench')!;
 const dips = library.find((e) => e.id === 'dips')!;
 const target = (t: ReturnType<typeof blank>, i = 0) => t.exercises[0].prescribed[i];
 
+describe('taking a change back after more was done', () => {
+  const three = [squat, bench, dips].reduce(addTemplateExercise, blank());
+  const ids = (t: ReturnType<typeof blank> | null) => t?.exercises.map((e) => e.exercise_id);
+
+  it('puts a removed exercise back among what was moved, added and renamed since', () => {
+    const after = removeTemplateExercise(three, 0);
+    const now = rename(addTemplateExercise(moveTemplateExercise(after, 0, 1), plank), 'Heavy');
+    const back = undoTemplateChange(now, three, after);
+    expect(ids(back)).toEqual(['low_bar_squat', 'dips', 'bench', 'plank']);
+    expect(back?.name).toBe('Heavy');
+  });
+
+  it('puts the last exercise back at the end when there are fewer by then', () => {
+    const after = removeTemplateExercise(three, 2);
+    const now = removeTemplateExercise(after, 0);
+    expect(ids(undoTemplateChange(now, three, after))).toEqual(['bench', 'dips']);
+  });
+
+  it('puts targets back where the exercise is by then, and keeps its new rest', () => {
+    const after = editTarget(three, 0, 0, { reps: 5 }, 'weight');
+    const now = setTemplateRest(moveTemplateExercise(after, 0, 1), 1, 240);
+    const back = undoTemplateChange(now, three, after);
+    expect(ids(back)).toEqual(['bench', 'low_bar_squat', 'dips']);
+    expect(back?.exercises[1]).toMatchObject({ rest_s: 240, prescribed: [{ reps: null }] });
+  });
+
+  it('leaves targets alone that were changed again', () => {
+    const after = editTarget(three, 0, 0, { reps: 5 }, 'weight');
+    const now = editTarget(after, 0, 0, { reps: 3 }, 'weight');
+    expect(undoTemplateChange(now, three, after)).toBeNull();
+  });
+
+  it('tells apart the same exercise twice', () => {
+    const twice = addTemplateExercise(three, squat);
+    const after = editTarget(twice, 3, 0, { reps: 5 }, 'weight');
+    const back = undoTemplateChange(editTarget(after, 0, 0, { reps: 5 }, 'weight'), twice, after);
+    expect(back?.exercises.map((e) => e.prescribed[0].reps)).toEqual([[5, 5], null, null, null]);
+  });
+
+  it('does not take one for the other when the first was changed again', () => {
+    const twice = editTarget(addTemplateExercise(three, squat), 3, 0, { reps: 5 }, 'weight');
+    const after = editTarget(twice, 0, 0, { reps: 5 }, 'weight');
+    const now = editTarget(after, 0, 0, { reps: 3 }, 'weight');
+    expect(undoTemplateChange(now, twice, after)).toBeNull();
+  });
+});
+
 describe('reps, RPE and loads as ranges', () => {
   it('takes an exact figure, a range or a floor for reps', () => {
     let t = addTemplateExercise(blank(), squat);
@@ -227,29 +277,146 @@ describe('reps, RPE and loads as ranges', () => {
   });
 });
 
-describe('moving a target', () => {
-  it("moves it among its exercise's targets, keeping within them", () => {
+describe('targets as rows', () => {
+  /** Kilograms of one squat's sets, in order. */
+  const squats = (...kg: number[]) => {
     let t = addTemplateExercise(blank(), squat);
-    t = editTarget(t, 0, 0, { amount: 100 }, 'weight');
-    t = addTarget(t, 0, 'weight');
-    t = editTarget(t, 0, 1, { amount: 140 }, 'weight');
-    const amounts = (x: typeof t) => x.exercises[0].prescribed.map((p) => targetAmount(p));
-    expect(amounts(moveTarget(t, 0, 1, -1))).toEqual([140, 100]);
-    expect(amounts(moveTarget(t, 0, 1, 1))).toEqual([100, 140]);
+    kg.forEach((amount, i) => {
+      if (i > 0) t = addTarget(t, 0, 'weight');
+      t = editTarget(t, 0, i, { amount, reps: 5 }, 'weight');
+    });
+    return t;
+  };
+  const amounts = (t: ReturnType<typeof blank>) => t.exercises[0].prescribed.map(targetAmount);
+  const rows = (t: ReturnType<typeof blank>) => targetRows(t.exercises[0].prescribed);
+
+  it('puts neighbours that ask the same on one row', () => {
+    expect(rows(squats(140, 120, 120, 140)).map((r) => [r.at, r.sets])).toEqual([
+      [0, 1],
+      [1, 2],
+      [3, 1],
+    ]);
+    expect(targetRows([])).toEqual([]);
+  });
+
+  it('changes a row and how many sets it has, leaving the others', () => {
+    const t = squats(140, 120, 120, 100);
+    const row = rows(t)[1];
+    const heavier = editTarget(t, 0, 1, { amount: 125 }, 'weight').exercises[0].prescribed[1];
+    expect(amounts(setTargetRow(t, 0, row, heavier, 3))).toEqual([140, 125, 125, 125, 100]);
+    expect(amounts(setTargetRow(t, 0, row, row.target, 0))).toEqual([140, 100]);
+  });
+
+  it('adds sets at the end', () => {
+    const t = squats(140);
+    expect(amounts(setTargetRow(t, 0, { at: 1, sets: 0 }, target(t), 2))).toEqual([140, 140, 140]);
+  });
+
+  it('moves a whole row, keeping within the exercise', () => {
+    const t = squats(140, 120, 120);
+    expect(amounts(moveTargetRow(t, 0, 1, -1))).toEqual([120, 120, 140]);
+    expect(amounts(moveTargetRow(t, 0, 1, 1))).toEqual([140, 120, 120]);
+  });
+
+  it('shows a row’s figures by how it is loaded', () => {
+    const shown = (edit: Parameters<typeof editTarget>[3], exercise = squat) =>
+      rowFigures(target(editTarget(addTemplateExercise(blank(), exercise), 0, 0, edit, 'weight')));
+    expect(shown({ amount: 95, reps: [3, 5], rpe: 8 })).toEqual({
+      reps: '3–5',
+      rpe: '8',
+      load: '95',
+      unit: 'kg',
+    });
+    expect(shown({ mode: 'pct_1rm', lift: 'squat', amount: 85 })).toMatchObject({
+      load: '85%',
+      unit: '',
+    });
+    expect(shown({ mode: 'bw_plus', amount: 10 }, dips)).toMatchObject({ load: '+10', unit: 'kg' });
+    expect(shown({ mode: 'bw_plus', amount: -10 }, dips).load).toBe('−10');
+    expect(shown({}).load).toBe('By RPE');
+    const held = editTarget(addTemplateExercise(blank(), plank), 0, 0, { amount: 45 }, 'time');
+    expect(rowFigures(target(held))).toEqual({ reps: '', rpe: '', load: '0:45', unit: '' });
   });
 });
 
-describe('duplicating a target', () => {
-  it('puts a copy right after it, leaving the others in order', () => {
-    let t = addTemplateExercise(blank(), squat);
-    t = editTarget(t, 0, 0, { amount: 100 }, 'weight');
-    t = addTarget(t, 0, 'weight');
-    t = editTarget(t, 0, 1, { amount: 140 }, 'weight');
-    t = duplicateTarget(t, 0, 0);
-    expect(t.exercises[0].prescribed.map((p) => targetAmount(p))).toEqual([100, 100, 140]);
-    // The copy is its own: editing one leaves the other.
-    t = editTarget(t, 0, 1, { amount: 105 }, 'weight');
-    expect(t.exercises[0].prescribed.map((p) => targetAmount(p))).toEqual([100, 105, 140]);
+describe('a target being edited', () => {
+  const bounds = (from: string, to = '', orMore = false) => ({ from, to, orMore });
+  const pct = () =>
+    target(
+      editTarget(
+        addTemplateExercise(blank(), squat),
+        0,
+        0,
+        { mode: 'pct_1rm', lift: 'squat', amount: 85, reps: [3, 5], rpe: [8, null] },
+        'weight',
+      ),
+    );
+
+  it('reads one figure, a range or a floor from its two fields', () => {
+    expect(readBounds(bounds('5'), READERS.reps)).toEqual([5, 5]);
+    expect(readBounds(bounds('3', '5'), READERS.reps)).toEqual([3, 5]);
+    expect(readBounds(bounds('5', '3'), READERS.reps)).toEqual([3, 5]);
+    expect(readBounds(bounds('5', '', true), READERS.reps)).toEqual([5, null]);
+    expect(readBounds(bounds('', '8'), READERS.rpe)).toEqual([null, 8]);
+    expect(readBounds(bounds('3-5'), READERS.reps)).toEqual([3, 5]);
+    expect(readBounds(bounds(''), READERS.reps)).toBeNull();
+  });
+
+  it('refuses what is not a figure', () => {
+    expect(readBounds(bounds('', '', true), READERS.reps)).toBeUndefined();
+    expect(readBounds(bounds('x', '5'), READERS.reps)).toBeUndefined();
+    expect(readBounds(bounds('3', 'x'), READERS.reps)).toBeUndefined();
+    expect(readBounds(bounds('2.5'), READERS.reps)).toBeUndefined();
+    expect(readBounds(bounds('0'), READERS.reps)).toBeUndefined();
+  });
+
+  it('reads back as it was when nothing is changed', () => {
+    for (const was of [pct(), target(addTemplateExercise(blank(), squat))]) {
+      expect(readDraft(draftTarget(was, 1, 'weight'), was, 'squat').target).toEqual(was);
+    }
+    const held = target(
+      editTarget(addTemplateExercise(blank(), plank), 0, 0, { amount: [45, 60] }, 'time'),
+    );
+    expect(readDraft(draftTarget(held, 1, 'time'), held, null).target).toEqual(held);
+  });
+
+  it('keeps each way of loading its own figure while another is tried', () => {
+    const was = pct();
+    let draft = withMode(draftTarget(was, 1, 'weight'), 'absolute');
+    draft = { ...draft, amounts: { ...draft.amounts, absolute: bounds('140') } };
+    expect(readDraft(draft, was, 'squat').target?.load).toEqual({
+      kind: 'weight',
+      weight: { mode: 'absolute', kg: [140, 140] },
+    });
+    const back = withMode(withMode(draft, 'rpe_driven'), 'pct_1rm');
+    expect(readDraft(back, was, 'squat').target).toEqual(was);
+    expect(withMode(back, 'absolute').amounts.absolute).toEqual(bounds('140'));
+  });
+
+  it('says which fields have to be put right', () => {
+    const was = pct();
+    const draft = {
+      ...draftTarget(was, 1, 'weight'),
+      reps: bounds('lots'),
+      rpe: bounds('11'),
+      amounts: { pct_1rm: bounds('500') },
+    };
+    const read = readDraft(draft, was, 'squat');
+    expect(read.target).toBeNull();
+    expect(Object.keys(read.problems ?? {}).sort()).toEqual(['amount', 'reps', 'rpe']);
+  });
+});
+
+describe('a label being edited', () => {
+  it('reads back what it shows, and names the numbers that are not ones', () => {
+    const label = { name: 'Rebuild', block: 2, week: 6, day: 1, weekday: 'monday' };
+    expect(readLabel(labelDraft(label))).toEqual({ label, problems: [] });
+    expect(readLabel({ ...labelDraft(label), week: 'six', day: '0' })).toEqual({
+      label: null,
+      problems: ['week', 'day'],
+    });
+    const cleared = { name: ' ', block: '', week: '', day: '', weekday: '' };
+    expect(readLabel(cleared).label).toEqual(blank().label);
   });
 });
 
@@ -426,6 +593,13 @@ describe('the preview of a percentage', () => {
     });
   });
 
+  it('is a weight alone for the card, and nothing for a load that is not a percentage', () => {
+    expect(percentKilos(target(pct([75, 80])), ctx)).toBe('135–145 kg');
+    expect(percentKilos(target(pct(80)), { ...ctx, oneRms: [] })).toBeNull();
+    const kg = editTarget(addTemplateExercise(blank(), bench), 0, 0, { amount: 100 }, 'weight');
+    expect(percentKilos(target(kg), ctx)).toBeNull();
+  });
+
   it('follows the plate increment', () => {
     expect(loadPreview(target(pct(82)), { ...ctx, step: 5 })).toMatchObject({
       result: '150 kg',
@@ -445,8 +619,6 @@ describe('the preview of a percentage', () => {
 });
 
 describe('a line for a list', () => {
-  const names = new Map(library.map((e) => [e.id, e.name]));
-
   it('sums up the working sets', () => {
     let t = addTemplateExercise(blank(), squat);
     t = editTarget(t, 0, 0, { reps: 5 }, 'weight');
@@ -468,83 +640,6 @@ describe('a line for a list', () => {
     t = editTarget(t, 0, 0, { amount: 45 }, 'time');
     t = addTarget(t, 0, 'time');
     expect(setsSummary(t.exercises[0].prescribed)).toBe('2 × 0:45');
-  });
-
-  it('names each exercise with its targets', () => {
-    let t = addTemplateExercise(addTemplateExercise(blank(), squat), bench);
-    t = editTarget(t, 0, 0, { reps: 5 }, 'weight');
-    expect(exerciseLines(t.exercises, names)).toEqual(['Low-Bar Squat 1 × 5', 'Bench Press 1 set']);
-    expect(exerciseLines([{ exercise_id: 'gone', prescribed: [] }], names)).toEqual(['gone']);
-  });
-});
-
-describe('an exercise on one line', () => {
-  const bench = library.find((e) => e.id === 'bench')!;
-  const line = (t: ReturnType<typeof blank>, exercise = bench) =>
-    exerciseHeadline(t.exercises[0], exercise);
-
-  it('gives the name, the sets, the RPE and the rest', () => {
-    let t = addTemplateExercise(blank(), bench);
-    t = editTarget(t, 0, 0, { reps: 5, rpe: 8 }, 'weight');
-    t = addTarget(addTarget(t, 0, 'weight'), 0, 'weight');
-    t = setTemplateRest(t, 0, 180);
-    expect(line(t)).toBe('Bench Press · 3×5 @8 · 3:00');
-  });
-
-  it('leaves out what is not planned but shows the rest the exercise will take', () => {
-    const t = addTemplateExercise(blank(), bench);
-    expect(line(t)).toBe(`Bench Press · 1 set · ${restShown(bench, null)}`);
-    expect(exerciseHeadline({ ...t.exercises[0], prescribed: [] }, bench)).toBe(
-      `Bench Press · ${restShown(bench, null)}`,
-    );
-  });
-
-  it('shows ranges, and a span of RPE where the sets differ', () => {
-    let t = addTemplateExercise(blank(), bench);
-    t = setTemplateRest(t, 0, 120);
-    t = editTarget(t, 0, 0, { reps: [3, 5], rpe: 7 }, 'weight');
-    t = addTarget(t, 0, 'weight');
-    t = editTarget(t, 0, 1, { rpe: 9 }, 'weight');
-    expect(line(t)).toBe('Bench Press · 2×3–5 @7–9 · 2:00');
-    t = editTarget(t, 0, 1, { reps: 8, rpe: [8, null] }, 'weight');
-    expect(line(t)).toBe('Bench Press · 2 sets @7+ · 2:00');
-  });
-
-  it('counts only the working sets', () => {
-    let t = addTemplateExercise(blank(), bench);
-    t = setTemplateRest(t, 0, 180);
-    t = editTarget(t, 0, 0, { reps: 5, rpe: 8 }, 'weight');
-    const [work] = t.exercises[0].prescribed;
-    const warmup = { ...work, reps: [8, 8] as [number, number], rpe: [3, 3] as [number, number] };
-    const entry = { ...t.exercises[0], prescribed: [{ ...warmup, is_warmup: true }, work] };
-    expect(exerciseHeadline(entry, bench)).toBe('Bench Press · 1×5 @8 · 3:00');
-  });
-
-  it('times unloaded work and names an exercise the library no longer has by its id', () => {
-    let t = addTemplateExercise(blank(), plank);
-    t = setTemplateRest(t, 0, 60);
-    t = editTarget(t, 0, 0, { amount: 45 }, 'time');
-    t = addTarget(t, 0, 'time');
-    expect(line(t, plank)).toBe('Plank · 2×0:45 · 1:00');
-    expect(exerciseHeadline(t.exercises[0], undefined)).toBe(
-      `plank · 2×0:45 · ${restShown(undefined, 60)}`,
-    );
-  });
-
-  it('keeps the open exercise open as the list changes', () => {
-    expect(openAfterMove(null, 1, -1)).toBeNull();
-    // The open one moves with its card.
-    expect(openAfterMove(1, 1, -1)).toBe(0);
-    expect(openAfterMove(1, 1, 1)).toBe(2);
-    // The one it swaps with takes its old place.
-    expect(openAfterMove(0, 1, -1)).toBe(1);
-    expect(openAfterMove(2, 1, 1)).toBe(1);
-    // Others are not touched.
-    expect(openAfterMove(3, 1, 1)).toBe(3);
-    expect(openAfterRemove(null, 0)).toBeNull();
-    expect(openAfterRemove(1, 1)).toBeNull();
-    expect(openAfterRemove(2, 0)).toBe(1);
-    expect(openAfterRemove(0, 2)).toBe(0);
   });
 });
 

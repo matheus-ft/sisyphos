@@ -169,12 +169,25 @@ export interface NextSetContext {
   suggestion?: Suggestion | null;
 }
 
+/** What a set to come asks, each part as text and empty where nothing says. */
+export interface NextFigures {
+  /** "92.5", "45 lb", "1:00". */
+  load: string;
+  /** "5", "3–5". */
+  reps: string;
+  /** The RPE to aim at, "7–8": a target only, since a set to come has none of its own. */
+  rpe: string;
+}
+
 /**
- * "Bench Press · set 4 · 92.5 × 5 @ 8": what the set holds, else what its
- * prescription asks, else the suggested weight. RPE is only ever a target
- * here, since a pending set has none of its own.
+ * The next set's figures: what the set holds, else what its prescription asks,
+ * else the suggested weight.
  */
-export function nextSetText(next: NextSet, exercise: Exercise, ctx: NextSetContext): string {
+export function nextFigures(
+  next: NextSet,
+  exercise: Exercise | undefined,
+  ctx: NextSetContext,
+): NextFigures {
   const { instance, set } = next;
   const p = instance.prescribed.find((x) => x.id === set.prescribed_id);
 
@@ -188,14 +201,9 @@ export function nextSetText(next: NextSet, exercise: Exercise, ctx: NextSetConte
       load = { kind: 'weight', value: ctx.suggestion.load, unit: ctx.suggestion.unit };
     }
   }
-  const loadText = load ? formatSet({ ...set, load, reps: null, rpe: null }, exercise) : '';
-  const reps = set.reps !== null ? String(set.reps) : p?.reps ? formatInterval(p.reps) : '';
-  const rpe = !next.warmup && p?.rpe ? formatInterval(p.rpe) : '';
-
-  let numbers = loadText;
-  if (reps) numbers += `${numbers ? ' × ' : ''}${reps}`;
-  if (rpe) numbers += ` @ ${rpe}`;
-
-  const label = `${next.warmup ? 'warm-up' : 'set'} ${next.number}`;
-  return [exercise.name, label, numbers].filter((part) => part !== '').join(' · ');
+  return {
+    load: load ? formatSet({ ...set, load, reps: null, rpe: null }, exercise) : '',
+    reps: set.reps !== null ? String(set.reps) : p?.reps ? formatInterval(p.reps) : '',
+    rpe: !next.warmup && p?.rpe ? formatInterval(p.rpe) : '',
+  };
 }

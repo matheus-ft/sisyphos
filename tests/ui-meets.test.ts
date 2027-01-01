@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { Meet } from '../src/model';
 import { parseMeet, serializeMeet } from '../src/storage/formats';
 import {
+  attemptsSpoken,
   bestOfExercise,
   bestOfLift,
   bestTotal,
   blankForm,
   formFrom,
-  latestMeet,
   liftBest,
   meetBestLine,
   meetExercises,
@@ -17,12 +17,17 @@ import {
   meetTitle,
   meetTotal,
   meetWhen,
+  meetsAhead,
+  meetsBehind,
   meetsLine,
   meetsNewestFirst,
   meetsSummary,
+  meetStances,
+  parseDraft,
   rowExercise,
   theoreticalTotal,
   totalText,
+  untilText,
   usualExercises,
   withRowExercise,
 } from '../src/ui/meets';
@@ -107,7 +112,7 @@ describe('what a meet came to', () => {
       deadlift: [good(240, 'sumo_deadlift'), null, null],
     });
     expect(meetTotal(bombed)).toBeNull();
-    expect(totalText(null)).toBe('—');
+    expect(totalText(null)).toBe('No total');
     expect(totalText(600)).toBe('600 kg');
   });
 });
@@ -115,10 +120,8 @@ describe('what a meet came to', () => {
 describe('across meets', () => {
   const meets = [regionals, nationals];
 
-  it('lists the newest first, and finds the most recent', () => {
+  it('lists the newest first', () => {
     expect(meetsNewestFirst(meets).map((m) => m.id)).toEqual([nationals.id, regionals.id]);
-    expect(latestMeet(meets)).toBe(nationals);
-    expect(latestMeet([])).toBeNull();
     const sameDay = [meetOf('2026-05-16-aaaa'), meetOf('2026-05-16-zzzz')];
     expect(meetsNewestFirst(sameDay).map((m) => m.id)).toEqual([
       '2026-05-16-zzzz',
@@ -158,37 +161,59 @@ describe('across meets', () => {
     expect(bestTotal([meetOf('2026-01-01-aaaa')])).toBeNull();
   });
 
-  it('summarises each lift’s best and the latest meet’s, naming a stance once there are two', () => {
+  it('summarises each lift’s best, naming a stance once there are two', () => {
     const summary = meetsSummary(meets, library);
-    expect(summary.lifts.map((l) => [l.lift, l.best?.kg, l.latest?.kg])).toEqual([
-      ['squat', 210, 210],
-      ['bench', 140, 137.5],
-      ['deadlift', 260, 252.5],
+    expect(summary.lifts.map((l) => [l.lift, l.best?.kg])).toEqual([
+      ['squat', 210],
+      ['bench', 140],
+      ['deadlift', 260],
     ]);
     // Two stances of the deadlift were made good; the squat and bench have one each.
     expect(summary.lifts[2].best?.exercise).toBe('Conventional Deadlift');
-    expect(summary.lifts[2].latest?.exercise).toBe('Sumo Deadlift');
     expect(summary.lifts[0].best?.exercise).toBeNull();
     expect(summary.total?.kg).toBe(605);
-    expect(summary.latest).toEqual({ meet: nationals, total: 600 });
-  });
-
-  it('has no latest figure for a lift the latest meet did not make', () => {
-    const noBench = meetWith('2027-01-01-aaaa', {
-      squat: [good(220, 'low_bar_squat'), null, null],
-    });
-    const summary = meetsSummary([...meets, noBench], library);
-    expect(summary.lifts[1].latest).toBeNull();
-    expect(summary.latest?.total).toBeNull();
-    expect(summary.lifts[0].latest?.kg).toBe(220);
   });
 
   it('summarises nothing for no meets', () => {
     const summary = meetsSummary([], library);
-    expect(summary.lifts.every((l) => l.best === null && l.latest === null)).toBe(true);
+    expect(summary.lifts.every((l) => l.best === null)).toBe(true);
     expect(summary.total).toBeNull();
     expect(summary.theoretical).toBeNull();
     expect(summary.latest).toBeNull();
+  });
+
+  it('holds the latest meet lifted against the bests, once there is a second', () => {
+    expect(meetsSummary([regionals], library).latest).toBeNull();
+    // One entered without its attempts has nothing to compare.
+    const bare = meetOf('2026-09-01-aaaa');
+    const summary = meetsSummary([...meets, bare], library);
+    expect(summary.latest).toEqual({ meet: nationals, total: 600 });
+    expect(summary.lifts.map((l) => [l.latest?.kg, l.latest?.exercise])).toEqual([
+      [210, null],
+      [137.5, null],
+      [252.5, 'Sumo Deadlift'],
+    ]);
+    const bombed = meetWith('2026-09-02-aaaa', {
+      bench: [missed(140, 'bench'), null, null],
+    });
+    const after = meetsSummary([...meets, bombed], library);
+    expect(after.latest?.total).toBeNull();
+    expect(after.lifts.every((l) => l.latest === null)).toBe(true);
+  });
+
+  it('says how each lift was done only where there is more than one way', () => {
+    expect(meetStances(nationals, meets, library)).toEqual({
+      squat: null,
+      bench: null,
+      deadlift: 'Sumo',
+    });
+    expect(meetStances(regionals, meets, library).deadlift).toBe('Conventional');
+    expect(meetStances(nationals, [nationals], library).deadlift).toBeNull();
+    // A missed attempt was lifted that way too.
+    const missedOnly = meetWith('2026-09-02-aaaa', {
+      deadlift: [missed(250, 'conventional_deadlift'), null, null],
+    });
+    expect(meetStances(nationals, [nationals, missedOnly], library).deadlift).toBe('Sumo');
   });
 
   it('gives the theoretical total beside the best total, from the same summary', () => {
@@ -239,10 +264,44 @@ describe('across meets', () => {
     expect(meetBestLine('squat', [], library)).toBeNull();
   });
 
-  it('says how many for the index, and the best total', () => {
-    expect(meetsLine([])).toBe('None yet');
-    expect(meetsLine([meetOf('2026-01-01-aaaa')])).toBe('1 meet');
-    expect(meetsLine(meets)).toBe('2 meets · best total 605 kg');
+  it('says for the index how many there were and the best total', () => {
+    expect(meetsLine([], today)).toEqual({ value: 'None yet', detail: '' });
+    expect(meetsLine([meetOf('2026-01-01-aaaa')], today).detail).toBe('1 past meet');
+    expect(meetsLine(meets, today)).toEqual({
+      value: '',
+      detail: '2 past meets, best total 605 kg',
+    });
+  });
+});
+
+describe('a meet to come', () => {
+  const soon = meetOf('2026-11-15-aaaa', { name: 'Open' });
+  const later = meetOf('2027-05-01-aaaa', { name: 'Nationals' });
+
+  it('stands apart from those lifted, the soonest first', () => {
+    const all = [later, nationals, soon, regionals];
+    expect(meetsAhead(all, today)).toEqual([soon, later]);
+    expect(meetsBehind(all, today)).toEqual([nationals, regionals]);
+  });
+
+  it('is still to come on its day, until it has an attempt', () => {
+    const now = meetWith('2026-10-04-aaaa', {});
+    expect(meetsAhead([now], today)).toEqual([now]);
+    const begun = meetWith('2026-10-04-aaaa', { squat: [good(200, 'low_bar_squat'), null, null] });
+    expect(meetsAhead([begun], today)).toEqual([]);
+    expect(meetsBehind([begun], today)).toEqual([begun]);
+  });
+
+  it('says how far off it is, on the index too', () => {
+    expect(untilText('2026-10-04', today)).toBe('Today');
+    expect(untilText('2026-10-05', today)).toBe('Tomorrow');
+    expect(untilText('2026-11-15', today)).toBe('In 42 days');
+    // What was lifted is still worth knowing with one ahead.
+    expect(meetsLine([nationals, later, soon], today)).toEqual({
+      value: 'In 42 days',
+      detail: '1 past meet, best total 600 kg',
+    });
+    expect(meetsLine([soon], today)).toEqual({ value: 'In 42 days', detail: '' });
   });
 });
 
@@ -253,13 +312,18 @@ describe('naming a meet', () => {
   });
 
   it('says when and where, with the year once it is not this one', () => {
-    expect(meetWhen(nationals, today)).toBe('16 May · Lisbon');
+    expect(meetWhen(nationals, today)).toBe('16 May, Lisbon');
     expect(meetWhen(regionals, today)).toBe('2 November 2025');
   });
 
+  it('reads a lift’s attempts out, each good or missed', () => {
+    expect(attemptsSpoken(nationals, 'squat')).toBe('Squat 200 good, 215 missed, 210 good');
+    expect(attemptsSpoken(meetOf('2026-05-16-8mzt'), 'squat')).toBeNull();
+  });
+
   it('says what it came to', () => {
-    expect(meetSaid(nationals)).toBe('Nationals 2026 · 600 kg');
-    expect(meetSaid({ ...nationals, name: 'Open' })).toBe('Open · 600 kg');
+    expect(meetSaid(nationals)).toBe('Nationals 2026, 600 kg');
+    expect(meetSaid({ ...nationals, name: 'Open' })).toBe('Open, 600 kg');
     expect(meetSaid(meetWith('2026-05-16-8mzt', {}, { name: 'Open' }))).toBe('Open');
   });
 });
@@ -340,7 +404,10 @@ describe('the editor’s form', () => {
     expect(rowExercise(form, 'squat')).toBe('low_bar_squat');
     expect(rowExercise(form, 'deadlift')).toBe('conventional_deadlift');
     expect(form.lifts.bench.map((a) => a.kg)).toEqual(['', '', '']);
-    expect(meetProblem(form, library, today)).toMatch(/name or at least one attempt/);
+    expect(meetProblem(form, library, today)).toMatchObject({
+      field: 'name',
+      text: expect.stringContaining('at least one attempt') as string,
+    });
   });
 
   it('holds a saved meet, and gives it back unchanged', () => {
@@ -412,18 +479,33 @@ describe('the editor’s form', () => {
     };
 
     it('about the date', () => {
-      expect(meetProblem({ ...named, date: '2026-12-01' }, library, today)).toMatch(/future/);
-      expect(meetProblem({ ...named, date: '' }, library, today)).toMatch(/date/);
+      expect(meetProblem({ ...named, date: '' }, library, today)?.field).toBe('date');
+    });
+
+    it('about a meet to come only when it has attempts, or no name', () => {
+      const ahead = { ...named, date: '2026-12-01' };
+      expect(meetProblem(ahead, library, today)).toBeNull();
+      expect(meetProblem({ ...ahead, name: '' }, library, today)?.field).toBe('name');
+      const early = { ...withAttempt('squat', '200'), date: '2026-12-01' };
+      expect(meetProblem(early, library, today)?.field).toBe('date');
     });
 
     it('about a weight, naming the attempt', () => {
-      expect(meetProblem(withAttempt('squat', 'heavy'), library, today)).toMatch(/Squat 2/);
-      expect(meetProblem(withAttempt('bench', '12'), library, today)).toMatch(/between 20 and 700/);
+      expect(meetProblem(withAttempt('squat', 'heavy'), library, today)).toMatchObject({
+        field: 'squat-2',
+        text: expect.stringContaining('Squat 2') as string,
+      });
+      expect(meetProblem(withAttempt('bench', '12'), library, today)?.text).toMatch(
+        /between 20 and 700/,
+      );
       expect(meetProblem(withAttempt('bench', '120'), library, today)).toBeNull();
     });
 
     it('about an exercise that is not that lift’s', () => {
-      expect(meetProblem(withAttempt('squat', '200', 'bench'), library, today)).toMatch(/Squat 2/);
+      expect(meetProblem(withAttempt('squat', '200', 'bench'), library, today)).toMatchObject({
+        field: 'squat-2',
+        text: expect.stringContaining('Squat 2') as string,
+      });
       expect(
         meetProblem(withAttempt('deadlift', '200', 'sumo_deadlift'), library, today),
       ).toBeNull();
@@ -434,12 +516,37 @@ describe('the editor’s form', () => {
     });
 
     it('about bodyweight and placing', () => {
-      expect(meetProblem({ ...named, bodyweight: '8' }, library, today)).toMatch(/Bodyweight/);
+      expect(meetProblem({ ...named, bodyweight: '8' }, library, today)?.field).toBe('bodyweight');
       expect(meetProblem({ ...named, bodyweight: '82.6' }, library, today)).toBeNull();
       for (const placing of ['0', '1.5', 'first', '-2']) {
-        expect(meetProblem({ ...named, placing }, library, today), placing).toMatch(/Placing/);
+        expect(meetProblem({ ...named, placing }, library, today)?.field, placing).toBe('placing');
       }
       expect(meetProblem({ ...named, placing: '12' }, library, today)).toBeNull();
     });
+  });
+});
+
+describe('a form kept unsaved', () => {
+  const form = formFrom(nationals, {
+    squat: 'low_bar_squat',
+    bench: 'bench',
+    deadlift: 'sumo_deadlift',
+  });
+
+  it('comes back as it was, for a new meet or one being changed', () => {
+    for (const draft of [
+      { id: null, form },
+      { id: nationals.id, form },
+    ]) {
+      expect(parseDraft(JSON.stringify(draft))).toEqual(draft);
+    }
+  });
+
+  it('is nothing when there is none, or it is not one', () => {
+    for (const text of [null, '', 'nonsense', '{}', 'null', '{"id":null,"form":{}}']) {
+      expect(parseDraft(text), String(text)).toBeNull();
+    }
+    const short = { id: null, form: { ...form, lifts: { ...form.lifts, bench: [] } } };
+    expect(parseDraft(JSON.stringify(short))).toBeNull();
   });
 });

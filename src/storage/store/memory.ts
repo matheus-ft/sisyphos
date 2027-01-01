@@ -5,6 +5,7 @@ import {
   type Inflight,
   type LocalStore,
   type Settings,
+  type StoredFile,
   type StoreOp,
   type SyncEntry,
   type SyncMeta,
@@ -89,6 +90,14 @@ export class MemoryStore implements LocalStore {
 
   async content(path: string): Promise<string | null> {
     return this.state.content.get(path) ?? null;
+  }
+
+  async files(paths: readonly string[]): Promise<StoredFile[]> {
+    return [...new Set(paths)].sort().flatMap((path) => {
+      const text = this.state.content.get(path);
+      const sha = this.state.entries.get(path)?.local_sha ?? null;
+      return text === undefined || sha === null ? [] : [{ path, sha, text }];
+    });
   }
 
   async paths(): Promise<string[]> {

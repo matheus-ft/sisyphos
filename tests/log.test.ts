@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import type {
   BodyweightEntry,
   ConflictRecord,
@@ -198,7 +198,7 @@ describe.each(BACKENDS)('Log over %s', (_name, backend) => {
     const c = clock(T0);
     const { store, reopen } = await backend(c.now);
 
-    // Counts the applies and content reads the log makes.
+    // Counts the applies the log makes, and the files its reads ask for.
     let applies = 0;
     const contentReads: string[] = [];
     const exclusive = store.exclusive.bind(store);
@@ -212,10 +212,10 @@ describe.each(BACKENDS)('Log over %s', (_name, backend) => {
           },
         }),
       );
-    const content = store.content.bind(store);
-    store.content = (path) => {
-      contentReads.push(path);
-      return content(path);
+    const files = store.files.bind(store);
+    store.files = (paths) => {
+      contentReads.push(...paths);
+      return files(paths);
     };
 
     const logOptions: LogOptions = { deviceId: DEVICE, shipped: SHIPPED, now: c.now, ...options };
@@ -363,18 +363,149 @@ describe.each(BACKENDS)('Log over %s', (_name, backend) => {
       expect(listed[1].notes).toBe('changed');
     });
 
-    it('hands out copies, so editing one changes nothing stored', async () => {
+    it('refuses a change made in place to a record it handed out', async () => {
       const { log } = await setup();
       await log.putSession(session('2026-09-14-aaaa'));
-      // The first read parses the file, the others come from the cache.
-      for (let i = 0; i < 3; i++) {
-        const [listed] = await log.listSessions('2026-09-14', '2026-09-14');
-        listed.notes = 'edited in the UI';
-        listed.exercises[0].performed[0].reps = 99;
+      await log.putRow('bodyweight', weighIn('2026-09-14', 82.5));
+      const [listed] = await log.listSessions('2026-09-14', '2026-09-14');
+      expect(() => (listed.notes = 'edited in the UI')).toThrow(TypeError);
+      expect(() => (listed.exercises[0].performed[0].reps = 99)).toThrow(TypeError);
+      expect(() => listed.exercises.pop()).toThrow(TypeError);
+      const [row] = await log.getRows('bodyweight');
+      expect(() => (row.weight_kg = 99)).toThrow(TypeError);
+      expect(await log.getSession('2026-09-14-aaaa')).toMatchObject({ notes: null });
+    });
+
+    it('hands out the same record until its file changes, and then only that one anew', async () => {
+      const { log, put } = await setup();
+      for (const day of ['13', '14', '15']) await log.putSession(session(`2026-09-${day}-aaaa`));
+      const before = await log.listSessions('2026-01-01', '2026-12-31');
+      expect(await log.getSession('2026-09-14-aaaa')).toBe(before[1]);
+
+      // Written by the log, then by a sync.
+      await log.putSession(session('2026-09-14-aaaa', { notes: 'changed' }));
+      await put(
+        sessionPath('2026-09-15-aaaa'),
+        serializeSession(session('2026-09-15-aaaa', { notes: 'theirs' })),
+      );
+      const after = await log.listSessions('2026-01-01', '2026-12-31');
+      expect(after[0]).toBe(before[0]);
+      expect(after[1]).not.toBe(before[1]);
+      expect(after[2]).not.toBe(before[2]);
+      expect(after.map((s) => s.notes)).toEqual([null, 'changed', 'theirs']);
+      // What was handed out before still reads as it did.
+      expect(before.map((s) => s.notes)).toEqual([null, null, null]);
+    });
+
+    it('hands out a new array each time, so sorting one leaves the next as it was', async () => {
+      const { log } = await setup();
+      for (const day of ['13', '14']) {
+        await log.putSession(session(`2026-09-${day}-aaaa`));
+        await log.putRow('bodyweight', weighIn(`2026-09-${day}`, 82.5));
       }
-      const again = await log.getSession('2026-09-14-aaaa');
-      expect(again?.notes).toBeNull();
-      expect(again?.exercises[0].performed[0].reps).toBe(5);
+      (await log.listSessions('2026-01-01', '2026-12-31')).reverse().pop();
+      (await log.getRows('bodyweight')).reverse().pop();
+      expect((await log.listSessions('2026-01-01', '2026-12-31')).map((s) => s.date)).toEqual([
+        '2026-09-13',
+        '2026-09-14',
+      ]);
+      expect((await log.getRows('bodyweight')).map((r) => r.date)).toEqual([
+        '2026-09-13',
+        '2026-09-14',
+      ]);
+    });
+
+    it('reads and parses each file once for readers that come together', async () => {
+      const { log, contentReads } = await setup();
+      for (const day of ['13', '14', '15']) await log.putSession(session(`2026-09-${day}-aaaa`));
+      const parse = vi.spyOn(JSON, 'parse');
+      try {
+        const [listed, open, one] = await Promise.all([
+          log.listSessions('2026-01-01', '2026-12-31'),
+          log.listOpenSessions(),
+          log.getSession('2026-09-14-aaaa'),
+        ]);
+        expect(listed).toHaveLength(3);
+        expect(open).toEqual([]);
+        expect(one).toBe(listed[1]);
+        expect(parse).toHaveBeenCalledTimes(3);
+      } finally {
+        parse.mockRestore();
+      }
+      expect(contentReads).toHaveLength(3);
+    });
+
+    it('never answers with a read that began before a write it must show', async () => {
+      const { log, store } = await setup();
+      const id = '2026-09-14-aaaa';
+      await log.putSession(session(id));
+      // The first read is held once it has read the old content; the write then
+      // resolves, and a second reader comes while the first is still waiting.
+      const files = store.files.bind(store);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let hasRead!: () => void;
+      const reading = new Promise<void>((resolve) => (hasRead = resolve));
+      store.files = async (paths) => {
+        store.files = files;
+        const found = await files(paths);
+        hasRead();
+        await held;
+        return found;
+      };
+      const first = log.getSession(id);
+      await reading;
+      await log.putSession(session(id, { notes: 'changed' }));
+      const second = log.getSession(id);
+      release();
+      await first;
+      expect((await second)?.notes).toBe('changed');
+      expect((await log.getSession(id))?.notes).toBe('changed');
+    });
+
+    it('does not take what a shared read brought for the content its own entry names', async () => {
+      const { log, store, put } = await setup();
+      const id = '2026-09-14-aaaa';
+      const original = serializeSession(session(id));
+      await put(sessionPath(id), original);
+      // The first reader's entry names the original, but a change lands before it
+      // reads the file. The change is then undone, so a second reader's entry
+      // names the original again, while the first read is bringing the change.
+      const files = store.files.bind(store);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let hasRead!: () => void;
+      const reading = new Promise<void>((resolve) => (hasRead = resolve));
+      store.files = async (paths) => {
+        store.files = files;
+        await put(sessionPath(id), serializeSession(session(id, { notes: 'undone' })));
+        const found = await files(paths);
+        hasRead();
+        await held;
+        return found;
+      };
+      const first = log.getSession(id);
+      await reading;
+      await put(sessionPath(id), original);
+      const second = log.getSession(id);
+      release();
+      await first;
+      expect((await second)?.notes).toBeNull();
+    });
+
+    it('still reads the other files when one of several does not parse', async () => {
+      const { log, put } = await setup();
+      await log.putSession(session('2026-09-13-aaaa'));
+      await put(sessionPath('2026-09-14-aaaa'), 'not json\n');
+      await log.putSession(session('2026-09-15-aaaa'));
+      const [all, one] = await Promise.allSettled([
+        log.listSessions('2026-01-01', '2026-12-31'),
+        log.getSession('2026-09-15-aaaa'),
+      ]);
+      expect(all).toMatchObject({ status: 'rejected', reason: { name: 'FormatError' } });
+      expect(one).toMatchObject({ status: 'fulfilled', value: { id: '2026-09-15-aaaa' } });
+      await put(sessionPath('2026-09-14-aaaa'), null);
+      expect(await log.listSessions('2026-01-01', '2026-12-31')).toHaveLength(2);
     });
   });
 
@@ -986,5 +1117,27 @@ describe.each(BACKENDS)('Log over %s', (_name, backend) => {
     expect(await (await fresh()).getTemplates()).toEqual([]);
     await log.deleteSession(s.id);
     expect(await (await fresh()).getSession(s.id)).toBeNull();
+  });
+});
+
+describe('Log, with another tab on the same database', () => {
+  it('reads what the other tab wrote and deleted', async () => {
+    const name = `sisyphos-log-test-${crypto.randomUUID()}`;
+    const options: LogOptions = { deviceId: DEVICE, shipped: SHIPPED };
+    const here = new Log(await IndexedDbStore.open(name), options);
+    const there = new Log(await IndexedDbStore.open(name), options);
+    for (const day of ['13', '14', '15']) await here.putSession(session(`2026-09-${day}-aaaa`));
+    const before = await here.listSessions('2026-01-01', '2026-12-31');
+    await there.listSessions('2026-01-01', '2026-12-31');
+
+    await there.putSession(session('2026-09-14-aaaa', { notes: 'from the other tab' }));
+    await there.deleteSession('2026-09-15-aaaa');
+    const after = await here.listSessions('2026-01-01', '2026-12-31');
+    expect(after.map((s) => s.notes)).toEqual([null, 'from the other tab']);
+    expect(after[0]).toBe(before[0]);
+
+    // And back: neither tab is left with its own version.
+    await here.putSession({ ...after[1], notes: 'from this one' });
+    expect((await there.getSession('2026-09-14-aaaa'))?.notes).toBe('from this one');
   });
 });

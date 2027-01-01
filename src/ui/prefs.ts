@@ -18,6 +18,8 @@ export interface Prefs {
   muscleCounting: string;
   /** The appearance: the phone's own setting, or Light or Dark whatever the phone says. */
   theme: Theme;
+  /** What the app is painted as. Independent of the theme: each look has its day and its night. */
+  look: Look;
   /** The program name of the template folder pinned at the top of Train; null for none. */
   pinnedFolder: string | null;
 }
@@ -28,6 +30,15 @@ export type Theme = (typeof THEMES)[number];
 /** A stored theme, or System when it is absent or not one. */
 export function parseTheme(value: unknown): Theme {
   return THEMES.find((t) => t === value) ?? 'system';
+}
+
+/** The looks (docs/UI.md, Identity): a red-figure vase, or an Aegean fresco. */
+export const LOOKS = ['vase', 'fresco'] as const;
+export type Look = (typeof LOOKS)[number];
+
+/** A stored look, or the vase when it is absent or not one. */
+export function parseLook(value: unknown): Look {
+  return LOOKS.find((l) => l === value) ?? 'vase';
 }
 
 /** The increments the settings screen offers to pick, per unit. */
@@ -70,6 +81,7 @@ export const DEFAULT_PREFS: Prefs = {
   chime: false,
   muscleCounting: CONFIG.activeMuscleWeights,
   theme: 'system',
+  look: 'vase',
   pinnedFolder: null,
 };
 
@@ -89,6 +101,7 @@ export function readPrefs(settings: Stored | null | undefined): Prefs {
         ? s.muscleCounting
         : DEFAULT_PREFS.muscleCounting,
     theme: parseTheme(s.theme),
+    look: parseLook(s.look),
     pinnedFolder:
       typeof s.pinnedFolder === 'string' && s.pinnedFolder.trim() !== ''
         ? s.pinnedFolder.trim()

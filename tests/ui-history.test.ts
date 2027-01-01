@@ -26,12 +26,9 @@ describe('sessions by week', () => {
     squatDay('2026-09-29', 100, { hour: 7 }),
   ];
 
-  it('groups by week, newest first, labelling each by its Monday', () => {
+  it('groups by week, newest first, each by its Monday', () => {
     const weeks = historyWeeks(sessions, library);
-    expect(weeks.map((w) => [w.start, w.label])).toEqual([
-      ['2026-09-28', 'Week of 28 September'],
-      ['2026-09-21', 'Week of 21 September'],
-    ]);
+    expect(weeks.map((w) => w.start)).toEqual(['2026-09-28', '2026-09-21']);
   });
 
   it('lists a week newest first, the later session of a day before the earlier', () => {
@@ -53,7 +50,7 @@ describe('sessions by week', () => {
   it('puts a week that straddles a year end in one group', () => {
     const weeks = historyWeeks([squatDay('2026-12-30'), squatDay('2027-01-02')], library);
     expect(weeks).toHaveLength(1);
-    expect(weeks[0].label).toBe('Week of 28 December');
+    expect(weeks[0].start).toBe('2026-12-28');
   });
 
   it('marks a session still holding pending sets', () => {

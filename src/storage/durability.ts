@@ -85,7 +85,11 @@ export interface Exposure {
   level: ExposureLevel;
   /** Log-repo files changed on this device and not yet accepted by the remote. */
   unsyncedDocuments: number;
-  /** Age of the oldest unsynced change, in minutes. Null when nothing is pending. */
+  /**
+   * Age of the oldest unsynced change, in minutes. Null when nothing is pending.
+   * As of when it was computed: the scheduler does not call `onStatus` for this
+   * alone (`Scheduler.emit`), so a screen that shows it must ask for it.
+   */
   oldestUnsyncedMinutes: number | null;
   /** One sentence, written to be shown to the lifter as-is. */
   message: string;

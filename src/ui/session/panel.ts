@@ -1,15 +1,9 @@
-import {
-  formatInterval,
-  type ExerciseInstance,
-  type Id,
-  type LoadUnit,
-  type PerformedSet,
-} from '../../model';
+import { formatInterval, type ExerciseInstance, type Id, type PerformedSet } from '../../model';
 import { formatSeconds } from '../session';
-import { targetRpeOf, type Suggestion } from '../suggest';
+import { targetRpeOf } from '../suggest';
 
 /**
- * What the entry panel and a set row say about a set, apart from its numbers:
+ * What the composer and a set's row say about a set, apart from its numbers:
  * its name, its target as a line, which row is the active one. Pure, so the
  * words are tested.
  */
@@ -21,7 +15,7 @@ export function setLabel(instance: ExerciseInstance, set: PerformedSet): string 
   return set.is_warmup ? `Warm-up ${n}` : `Set ${n}`;
 }
 
-/** "5 @ 8" or "3-5 @ 7-8": what the prescription asks of this set; null where it asks nothing. */
+/** "5 @ 8" or "3–5 @ 7–8": what the prescription asks of this set; null where it asks nothing. */
 export function targetText(instance: ExerciseInstance, set: PerformedSet): string | null {
   if (set.is_warmup) return null;
   const p = instance.prescribed.find((x) => x.id === set.prescribed_id);
@@ -38,7 +32,7 @@ export function ringedRpe(instance: ExerciseInstance, set: PerformedSet): number
 }
 
 /**
- * The set the lifter is on: the one whose panel is open, else the first one
+ * The set the lifter is on: the one in the composer, else the first one
  * still pending. Only an unfinished session has one.
  */
 export function activeSetId(
@@ -51,34 +45,7 @@ export function activeSetId(
 }
 
 /**
- * How the panel saves a set. A working set is saved by the RPE it felt like and
- * a warm-up by Done; but a set of a session not started yet has not been
- * lifted, so it takes a plain Save of its numbers and its RPE waits for the gym.
- */
-export function panelSave(set: PerformedSet, planning: boolean): 'save' | 'done' | 'rpe' {
-  if (planning) return 'save';
-  return set.is_warmup ? 'done' : 'rpe';
-}
-
-/** The nine RPE chips as the panel lays them out: two courses of ashlar, five over four. */
-export const RPE_COURSES: readonly (readonly number[])[] = [
-  [6, 6.5, 7, 7.5, 8],
-  [8.5, 9, 9.5, 10],
-];
-
-/** Where the panel's unit switch goes: kg and lb trade places; a pin setting has no other. */
-export function otherUnit(unit: LoadUnit): LoadUnit | null {
-  if (unit === 'kg') return 'lb';
-  return unit === 'lb' ? 'kg' : null;
-}
-
-/** "± 2.5 kg", or "± 5 s" for time: the size of one tap of − or +, said under the chips. */
-export function stepText(measure: 'weight' | 'time', step: number, unit: string): string {
-  return measure === 'time' ? '± 5 or 15 s' : `± ${step} ${unit}`;
-}
-
-/**
- * The panel's figure as the rows write it: a load as a number, a time past a
+ * The composer's figure as the rows write it: a load as a number, a time past a
  * minute as "1:30" (the steppers would otherwise climb in bare seconds, 75, 90),
  * and the unit beside it to match.
  */
@@ -89,14 +56,4 @@ export function panelFigure(
 ): { text: string; unit: string } {
   if (measure === 'weight') return { text: String(Math.round(n * 100) / 100), unit };
   return { text: formatSeconds(n).replace(' s', ''), unit: n >= 60 ? 'min' : 's' };
-}
-
-/**
- * "92.5 kg · +2.5: last @7.5 for a target of 8": the panel's suggestion with
- * the weight said, since the steppers may hold the set's target instead.
- */
-export function suggestionLine(
-  s: Pick<Suggestion, 'load' | 'unit' | 'reason'> | null,
-): string | null {
-  return s ? `${s.load} ${s.unit} · ${s.reason}` : null;
 }

@@ -141,12 +141,12 @@ describe('an upcoming card', () => {
       p.map((x) => set({ prescribed_id: x.id })),
       p,
     );
-    expect(upcomingLine(i, '110 × 8 @ 7')).toBe('3 × 8 · last 110 × 8 @ 7');
+    expect(upcomingLine(i, '110 × 8 @ 7')).toBe('3 × 8, last 110 × 8 @ 7');
   });
 
   it('keeps a rep range as written', () => {
     const p = [prescribed({ reps: [3, 5] })];
-    expect(upcomingLine(instance([set({ prescribed_id: p[0].id })], p), null)).toBe('1 × 3-5');
+    expect(upcomingLine(instance([set({ prescribed_id: p[0].id })], p), null)).toBe('1 × 3–5');
   });
 
   it('counts only the sets still owed: skipped ones are not', () => {
@@ -156,7 +156,7 @@ describe('an upcoming card', () => {
 
   it('says how far it got when some sets are done', () => {
     expect(upcomingLine(instance([done(90, 5, 8), set(), set()]), '90 × 5 @ 8')).toBe(
-      '1 of 3 done · last 90 × 5 @ 8',
+      '1 of 3 done, last 90 × 5 @ 8',
     );
   });
 
@@ -188,7 +188,7 @@ describe('what last time is remembered by', () => {
   it('reads the target RPE from the next working set', () => {
     const p = prescribed({ rpe: [7, 8] });
     const i = instance([done(90, 5, 7), set({ prescribed_id: p.id })], [p]);
-    expect(targetRpeText(i)).toBe('@ 7-8');
+    expect(targetRpeText(i)).toBe('@ 7–8');
     expect(targetRpeText(instance([set()]))).toBeNull();
   });
 });

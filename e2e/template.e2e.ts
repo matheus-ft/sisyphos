@@ -1,8 +1,7 @@
-// Building a template: the program label a session copies, a rep range, a
-// percentage that resolves against the reference max, and a session planned
-// from it; the templates in folders by program; and planning ahead from the
-// calendar.
-import { expect, test } from '@playwright/test';
+// Building a template: a row of targets edited in its sheet (a rep range, a
+// percentage that resolves against the reference max), what is not saved, what
+// is taken back, the program label, the folders, and a session planned from it.
+import { expect, test, type Page } from '@playwright/test';
 import {
   dayFromToday,
   openSeeded,
@@ -11,215 +10,240 @@ import {
   savedTemplates,
 } from './seed.ts';
 
-test('a template is edited and a session planned from it', async ({ page }) => {
-  await openSeeded(page);
+/** From Train, through its folder. */
+async function openTemplate(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Rebuild 1', exact: true }).click();
   await page.getByRole('button', { name: /^Squat and bench/ }).click();
   await expect(page).toHaveURL(/#\/template\//);
+}
 
-  // Starting and planning are at the top, under the name; deleting is at the bottom.
-  const label = page.getByRole('region', { name: 'Program label' });
-  const labelTop = (await label.boundingBox())!.y;
-  for (const name of ['Start a session from it', 'Plan one from it']) {
-    expect((await page.getByRole('button', { name }).boundingBox())!.y).toBeLessThan(labelTop);
-  }
-  expect(
-    (await page.getByRole('button', { name: 'Delete template' }).boundingBox())!.y,
-  ).toBeGreaterThan(labelTop);
+const squatTargets = async (page: Page) => (await savedTemplates(page))[0].exercises[0].prescribed;
 
-  // The program label, and how it will read everywhere else.
-  await expect(label).toContainText('Rebuild · block 2 · week 6 · day 1 · Mon');
-  // A field saves when it loses focus, as a thumb moving on makes it.
-  const program = label.getByRole('textbox', { name: 'Program' });
-  await program.fill('Offseason');
-  await program.blur();
-  const week = label.getByRole('textbox', { name: 'Week' });
-  await week.fill('7');
-  await week.blur();
-  await label.getByLabel('Weekday').selectOption({ label: 'Wednesday' });
-  await expect(label).toContainText('Offseason · block 2 · week 7 · day 1 · Wed');
+async function chooseFrom(page: Page, menu: string, item: string): Promise<void> {
+  await page.getByRole('button', { name: menu, exact: true }).click();
+  await page.getByRole('menuitem', { name: item, exact: true }).click();
+}
 
-  // Each exercise is a line of what it asks for, closed until tapped.
+test('targets are edited in a sheet, and saved only by Save', async ({ page }) => {
+  await openSeeded(page);
+  await openTemplate(page);
   const squat = page.getByRole('region', { name: 'Low-Bar Squat' });
-  const squatLine = squat.getByRole('button', { name: /^Low-Bar Squat/ });
-  await expect(squatLine).toHaveText('Low-Bar Squat · 3×5 @7–8 · 3:00');
-  await expect(page.getByRole('button', { name: /^Bench Press/ })).toHaveText(
-    'Bench Press · 4×3–5 @8 · 3:00',
-  );
-  await expect(page.getByRole('textbox', { name: 'Reps' })).toHaveCount(0);
-  await squatLine.click();
-  await expect(squatLine).toHaveAttribute('aria-expanded', 'true');
+  const sheet = page.getByRole('dialog', { name: 'Low-Bar Squat, targets' });
+  const field = (name: string) => sheet.getByRole('textbox', { name, exact: true });
 
-  // A rep range on the squat's first set, then that set as a percentage of the
-  // squat max (150 kg from the seed, so 80% is 120 kg).
-  const reps = squat.getByRole('textbox', { name: 'Reps' }).first();
-  await reps.fill('3-5');
-  await reps.blur();
-  await expect(reps).toHaveValue('3–5');
-  await expect(squatLine).toHaveText('Low-Bar Squat · 3 sets @7–8 · 3:00');
+  // Sets that ask the same are one row; the first of the three is by feel.
+  await squat.getByRole('button', { name: /^1 set of 5, RPE 8, load by RPE/ }).click();
+  await field('Reps').fill('3');
+  await field('Reps, up to').fill('5');
+  await sheet.getByRole('button', { name: 'More sets' }).click();
+  await sheet.getByRole('button', { name: '% of max' }).click();
+  await field('Percent of the max').fill('80');
+  // The squat max is 150 kg in the seed.
+  await expect(sheet.getByText(/80% of 150/)).toContainText('120 kg');
 
-  await squat.getByRole('button', { name: '% of max' }).first().click();
-  const percent = squat.getByRole('textbox', { name: '% of max' }).first();
-  await percent.fill('80');
-  await percent.blur();
-  await expect(squat.getByText(/80% of 150/)).toContainText('120 kg');
+  // Trying another way of loading loses nothing.
+  await sheet.getByRole('button', { name: 'Weight', exact: true }).click();
+  await expect(field('Kilograms')).toHaveValue('');
+  await sheet.getByRole('button', { name: '% of max' }).click();
+  await expect(field('Percent of the max')).toHaveValue('80');
 
-  // What was typed was saved as it went.
+  // What cannot be read is said beside its field, and nothing is saved.
+  await field('RPE').fill('12');
+  await sheet.getByRole('button', { name: 'Save' }).click();
+  await expect(sheet.getByText('RPE goes from 1 to 10')).toBeVisible();
+  expect(await squatTargets(page)).toHaveLength(3);
+  await field('RPE').fill('8');
+
+  // Closed by mistake: nothing saved, and everything typed can be had back.
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await expect(sheet).toHaveCount(0);
+  expect(await squatTargets(page)).toHaveLength(3);
+  await page.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(field('Reps, up to')).toHaveValue('5');
+  await sheet.getByRole('button', { name: 'Save' }).click();
+  await expect(squat.getByRole('button', { name: /^2 sets of 3–5, RPE 8, 80%/ })).toBeVisible();
   await expect
-    .poll(async () => {
-      const [template] = await savedTemplates(page);
-      return [template.label.week, template.exercises[0].prescribed[0].reps];
-    })
-    .toEqual([7, [3, 5]]);
+    .poll(async () => (await squatTargets(page)).map((t) => t.reps))
+    .toEqual([
+      [3, 5],
+      [3, 5],
+      [5, 5],
+      [5, 5],
+    ]);
 
-  // One is open at a time: opening the bench closes the squat.
-  const bench = page.getByRole('region', { name: 'Bench Press' });
-  await bench.getByRole('button', { name: /^Bench Press/ }).click();
-  await expect(bench.getByRole('textbox', { name: 'Reps' }).first()).toBeVisible();
-  await expect(squat.getByRole('textbox', { name: 'Reps' })).toHaveCount(0);
-
+  // It is there after a reload, and the plan made from it resolves the load.
   await page.reload();
-  await expect(page.getByRole('region', { name: 'Program label' })).toContainText(
-    'Offseason · block 2 · week 7 · day 1 · Wed',
-  );
-  await page
-    .getByRole('region', { name: 'Low-Bar Squat' })
-    .getByRole('button', { name: /^Low-Bar Squat/ })
-    .click();
-  await expect(
-    page
-      .getByRole('region', { name: 'Low-Bar Squat' })
-      .getByRole('textbox', { name: 'Reps' })
-      .first(),
-  ).toHaveValue('3–5');
-
-  // Planning from it: the plan carries the label and the resolved load.
-  await page.getByRole('button', { name: 'Plan one from it' }).click();
-  await expect(page).toHaveURL(/#\/session\//);
-  await expect(page.getByText('Planned', { exact: true })).toBeVisible();
-  await expect(page.getByText('Offseason · block 2 · week 7 · day 1 · Wed')).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Low-Bar Squat' })).toBeVisible();
-  await expect(
-    page
-      .getByRole('region', { name: 'Low-Bar Squat' })
-      .getByRole('textbox', { name: 'Load' })
-      .first(),
-  ).toHaveAttribute('placeholder', '120');
-  await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeVisible();
+  await expect(squat.getByRole('button', { name: /^2 sets of 3–5/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Plan', exact: true }).click();
+  const calendar = page.getByRole('dialog', { name: 'Pick a day to plan' });
+  await pickCalendarDay(calendar, dayFromToday(3), 'Next month');
+  await expect(page).toHaveURL(new RegExp(`#/session/${dayFromToday(3)}-`));
+  await squat.getByRole('button', { name: /^Low-Bar Squat/ }).click();
+  await expect(squat.getByRole('button', { name: /^Set 1, 120 kg/ })).toBeVisible();
 });
 
-test('closed exercises are reordered, and the open one is followed', async ({ page }) => {
+test('what is removed or moved can be taken back', async ({ page }) => {
   await openSeeded(page);
-  await page.getByRole('button', { name: 'Rebuild 1', exact: true }).click();
-  await page.getByRole('button', { name: /^Squat and bench/ }).click();
+  await openTemplate(page);
   const order = async () =>
     (await savedTemplates(page))[0].exercises.map((e) => e.exercise_id).join(' ');
+  const undo = page.getByRole('button', { name: 'Undo' });
 
-  // Moving a closed exercise needs no opening.
-  await page.getByRole('button', { name: 'Move Bench Press up' }).click();
+  await chooseFrom(page, 'More for Bench Press', 'Remove exercise');
+  await expect.poll(order).toBe('low_bar_squat romanian_deadlift');
+  // A name changed meanwhile is not undone with it.
+  await chooseFrom(page, 'More for this template', 'Rename');
+  await page.getByRole('textbox', { name: 'Name' }).fill('Heavy day');
+  await page.getByRole('button', { name: 'Rename' }).click();
+  await undo.click();
+  await expect.poll(order).toBe('low_bar_squat bench romanian_deadlift');
+  await expect(page.getByRole('heading', { name: 'Heavy day' })).toBeVisible();
+
+  await chooseFrom(page, 'More for Bench Press', 'Move up');
   await expect.poll(order).toBe('bench low_bar_squat romanian_deadlift');
 
-  // Moving the open one carries its editor with it.
+  // A row of targets, from its sheet.
   const squat = page.getByRole('region', { name: 'Low-Bar Squat' });
-  await squat.getByRole('button', { name: /^Low-Bar Squat/ }).click();
-  await squat.getByRole('button', { name: 'Move Low-Bar Squat down' }).click();
-  await expect.poll(order).toBe('bench romanian_deadlift low_bar_squat');
-  await expect(squat.getByRole('textbox', { name: 'Reps' }).first()).toBeVisible();
-  await expect(squat.getByRole('button', { name: 'Move Low-Bar Squat down' })).toBeHidden();
+  await squat.getByRole('button', { name: /^2 sets of 5/ }).click();
+  await page.getByRole('button', { name: 'Remove these sets' }).click();
+  await expect(squat.getByRole('button', { name: /^2 sets of 5/ })).toHaveCount(0);
+  await undo.click();
+  await expect(squat.getByRole('button', { name: /^2 sets of 5/ })).toBeVisible();
 });
 
-test('templates sit in folders by program, which fold', async ({ page }) => {
+test('an undo takes back only what it names, not what was done since', async ({ page }) => {
   await openSeeded(page);
-  // The seed's one template is of the program Rebuild, block 2.
-  // (Today's plan, from the same template, is a button that starts with the label too.)
-  // Train's folders start closed and any one opens.
+  await openTemplate(page);
+  const order = async () =>
+    (await savedTemplates(page))[0].exercises.map((e) => e.exercise_id).join(' ');
+  const before = (await order()).split(' ');
+
+  await page.getByRole('button', { name: 'More for Low-Bar Squat' }).click();
+  await page.getByRole('menuitem', { name: 'Remove exercise' }).click();
+  await page.getByRole('button', { name: 'More for Bench Press' }).click();
+  await page.getByRole('menuitem', { name: 'Move down' }).click();
+  await expect.poll(order).toBe([before[2], before[1], ...before.slice(3)].join(' '));
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(order).toBe([before[0], before[2], before[1], ...before.slice(3)].join(' '));
+});
+
+test('a percentage with no max leads to the maxes and back to the draft', async ({ page }) => {
+  await openSeeded(page, { bare: true });
+  await page.getByRole('button', { name: 'New template' }).click();
+  await page.getByRole('textbox', { name: 'Name' }).fill('Squat day');
+  await page.getByRole('button', { name: 'Create template' }).click();
+  await page.getByRole('button', { name: 'Add an exercise' }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Low-Bar Squat', exact: true })
+    .click();
+
+  // The new exercise's one empty target opens to be filled in.
+  const sheet = page.getByRole('dialog', { name: 'Low-Bar Squat, targets' });
+  await sheet.getByRole('button', { name: '% of max' }).click();
+  const percent = sheet.getByRole('textbox', { name: 'Percent of the max', exact: true });
+  await percent.fill('75');
+  await sheet.getByRole('button', { name: 'Set one in Reference maxes' }).click();
+  await expect(page.getByRole('heading', { name: 'Reference maxes' })).toBeVisible();
+  await page.goBack();
+  await expect(percent).toHaveValue('75');
+});
+
+test('the intention is saved as it is typed, and the label by its Save', async ({ page }) => {
+  await openSeeded(page);
+  await openTemplate(page);
+  await page.getByRole('textbox', { name: 'What this session is for' }).fill('Heavy, then home');
+  await expect
+    .poll(
+      async () => ((await savedTemplates(page))[0] as unknown as { intention: string }).intention,
+    )
+    .toBe('Heavy, then home');
+
+  await chooseFrom(page, 'More for this template', 'Program label');
+  const sheet = page.getByRole('dialog', { name: 'Program label' });
+  await sheet.getByRole('textbox', { name: 'Program' }).fill('Offseason');
+  await sheet.getByRole('textbox', { name: 'Week' }).fill('seven');
+  await sheet.getByRole('button', { name: 'Save' }).click();
+  await expect(sheet.getByText(/whole numbers from 1 to 99/)).toBeVisible();
+  await sheet.getByRole('textbox', { name: 'Week' }).fill('7');
+  await sheet.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText(/^Offseason.*week 7/)).toBeVisible();
+  await expect
+    .poll(async () => (await savedTemplates(page))[0].label)
+    .toMatchObject({ name: 'Offseason', week: 7 });
+});
+
+test('templates sit in folders by program, which fold and pin', async ({ page }) => {
+  await openSeeded(page);
   const folder = page.getByRole('button', { name: 'Rebuild 1', exact: true });
   const row = page.getByRole('button', { name: /^Squat and bench/ });
+  // Train's folders start closed.
   await expect(folder).toHaveAttribute('aria-expanded', 'false');
   await expect(row).toHaveCount(0);
-  await folder.click();
+
+  // Pinned from its menu, it stays open; a preference of the device, it survives a reload.
+  await chooseFrom(page, 'More for the folder Rebuild', 'Pin to the top');
+  const pinned = page.getByRole('button', { name: /^Rebuild Pinned/ });
+  await expect(pinned).toHaveAttribute('aria-expanded', 'true');
+  await expect(row).toBeVisible();
+  await expect.poll(async () => (await savedSettings(page)).pinnedFolder).toBe('Rebuild');
+  await page.reload();
+  await expect(row).toBeVisible();
+  await chooseFrom(page, 'More for the folder Rebuild', 'Unpin');
+  await expect(row).toHaveCount(0);
+
+  // Agora's list keeps its plain folders, open, with nothing to pin.
+  await page.goto('/#/more/templates');
   await expect(folder).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByText('Block 2', { exact: true })).toBeVisible();
-  await expect(row).toBeVisible();
-  await expect(page.getByRole('button', { name: '+ New template' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'More for the folder Rebuild' })).toHaveCount(0);
 
-  // Agora's list keeps its plain folders, open, with no pin.
-  await page.goto('/#/more/templates');
-  await expect(page.getByRole('button', { name: 'Rebuild 1', exact: true })).toHaveAttribute(
-    'aria-expanded',
-    'true',
-  );
-  await expect(page.getByRole('button', { name: 'Pin Rebuild' })).toHaveCount(0);
-  await page.getByRole('button', { name: /^Squat and bench/ }).click();
-  await expect(page).toHaveURL(/#\/template\//);
-
-  // A template with no program is under "No program", after the others.
+  // With no program anywhere there is nothing to fold. Back is where it was opened from.
+  await row.click();
+  await chooseFrom(page, 'More for this template', 'Program label');
   await page.getByRole('textbox', { name: 'Program' }).fill('');
-  await page.getByRole('textbox', { name: 'Program' }).blur();
-  await expect.poll(async () => (await savedTemplates(page))[0].label.name).toBeNull();
-  await page.getByRole('button', { name: 'Back' }).click();
-  await expect(page.getByRole('button', { name: /^Squat and bench/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Rebuild 1', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page).toHaveURL(/#\/more\/templates$/);
+  await expect(row).toBeVisible();
+  await expect(folder).toHaveCount(0);
 });
 
-test('a session planned ahead from Train starts fresh or from a template', async ({ page }) => {
+test('one set is duplicated, or split off to ask something else', async ({ page }) => {
   await openSeeded(page);
-  const day = dayFromToday(3);
-  const calendar = page.getByRole('dialog', { name: 'Pick a day to plan' });
-  const choice = page.getByRole('dialog', { name: /^Plan / });
+  await openTemplate(page);
+  const squat = page.getByRole('region', { name: 'Low-Bar Squat' });
+  const undo = page.getByRole('button', { name: 'Undo' });
+  const reps = async () => (await squatTargets(page)).map((t) => t.reps?.[0]);
+  const fromMenu = async (row: RegExp, item: string) => {
+    const button = squat.getByRole('button', { name: row });
+    const box = (await button.boundingBox())!;
+    await page.mouse.move(box.x + 60, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(600);
+    await page.mouse.up();
+    await page.getByRole('menuitem', { name: item, exact: true }).click();
+  };
 
-  // The day first, from the calendar: nothing before today, today ringed and
-  // marked as planned; then what the plan starts from.
-  await page.getByRole('button', { name: /^Plan one ahead/ }).click();
-  await expect(calendar.getByRole('button', { name: 'Previous month' })).toBeHidden();
-  await expect(calendar.locator(`[data-date="${dayFromToday(0)}"]`)).toHaveAttribute(
-    'aria-label',
-    /1 planned, today$/,
-  );
-  await expect(calendar.getByRole('button', { name: 'Next month' })).toBeVisible();
-  await pickCalendarDay(calendar, day, 'Next month');
-  await expect(choice.getByRole('button', { name: /^Start fresh/ })).toBeVisible();
-  await choice.getByRole('button', { name: /^Squat and bench/ }).click();
-  await expect(page).toHaveURL(new RegExp(`#/session/${day}-`));
-  await expect(page.getByText('Planned', { exact: true })).toBeVisible();
-  await expect(page.getByText('Rebuild · block 2 · week 6 · day 1 · Mon')).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Low-Bar Squat' })).toBeVisible();
+  // The card says what the percentage comes to: the squat max is 150 kg in the seed.
+  await expect(squat.getByRole('button', { name: /85%, 127\.5 kg/ })).toContainText('127.5 kg');
+  await page.waitForTimeout(600); // the screen has come in, and the rows are where they stay
 
-  // Fresh is an empty plan on the day, which the calendar now shows as planned.
-  await page.getByRole('button', { name: 'Back' }).click();
-  await page.getByRole('button', { name: /^Plan one ahead/ }).click();
-  await expect(calendar.locator(`[data-date="${day}"]`)).toHaveAttribute('aria-label', /1 planned/);
-  await pickCalendarDay(calendar, day, 'Next month');
-  await choice.getByRole('button', { name: /^Start fresh/ }).click();
-  await expect(page).toHaveURL(new RegExp(`#/session/${day}-`));
-  await expect(page.getByText('Planned', { exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Low-Bar Squat' })).toHaveCount(0);
-});
+  await fromMenu(/^2 sets of 5/, 'Duplicate one');
+  await expect.poll(reps).toEqual([5, 5, 5, 5]);
+  await undo.click();
+  await expect.poll(reps).toEqual([5, 5, 5]);
+  await fromMenu(/^1 set of 5/, 'Duplicate');
+  await expect.poll(reps).toEqual([5, 5, 5, 5]);
+  await undo.click();
+  await expect.poll(reps).toEqual([5, 5, 5]);
 
-test('one template folder is pinned open at the top of Train, and unpinned again', async ({
-  page,
-}) => {
-  await openSeeded(page);
-  const pin = page.getByRole('button', { name: 'Pin Rebuild' });
-  expect((await pin.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  expect((await pin.boundingBox())!.width).toBeGreaterThanOrEqual(44);
-  await expect(page.getByRole('button', { name: /^Squat and bench/ })).toHaveCount(0);
-
-  await pin.click();
-  const pinned = page.getByRole('button', { name: /^Rebuild/ }).filter({ hasText: 'Pinned' });
-  await expect(pinned).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByRole('button', { name: /^Squat and bench/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Unpin Rebuild' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
-  await expect.poll(async () => (await savedSettings(page)).pinnedFolder).toBe('Rebuild');
-
-  // It is a device pref: it survives a reload.
-  await page.reload();
-  await expect(page.getByRole('button', { name: /^Squat and bench/ })).toBeVisible();
-
-  await page.getByRole('button', { name: 'Unpin Rebuild' }).click();
-  await expect(page.getByRole('button', { name: /^Squat and bench/ })).toHaveCount(0);
-  await expect(page.getByText('Pinned', { exact: true })).toHaveCount(0);
+  await fromMenu(/^2 sets of 5/, 'Split one off');
+  const sheet = page.getByRole('dialog', { name: 'Low-Bar Squat, targets' });
+  await sheet.getByRole('textbox', { name: 'Reps', exact: true }).fill('8');
+  await sheet.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(reps).toEqual([5, 5, 8]);
+  await expect(squat.getByRole('button', { name: /^1 set of 8, RPE 7–8, 85%/ })).toBeVisible();
+  await undo.click();
+  await expect.poll(reps).toEqual([5, 5, 5]);
 });

@@ -1,57 +1,27 @@
 /*
  * The design system: tokens, base elements and the shared utilities.
  * Component styles live in their own .svelte files; src/ui/kit/ holds the
- * shared components.
+ * shared components. What the look means and why is in docs/UI.md, Identity.
  *
- * Red-figure, with the Marble & bronze polish.
+ * Two looks, each with its day and its night. The vase is marble by day and
+ * black glaze by night, and its `.glaze` panels are black glaze with clay figures
+ * in both. The fresco (`data-look` on <html>) is cream plaster by day and deep
+ * blue by night, and its panels are painted on the same. In either the page is the
+ * phone's own: system type, grouped lists, one tint.
  *
- * Light mode is the unglazed clay of an Attic pot, inked in black glaze, with a
- * fired terracotta accent. Dark mode is the black glaze itself, with type and
- * figures reserved in clay. Dark is its own palette, tuned on the glaze; it is
- * not light mode inverted.
- *
- * Components use role tokens (--ground, --ink, --figure ...), never raw hex.
+ * Components use role tokens (--ground, --ink, --accent ...), never raw hex.
  * Text pairs are WCAG AA (4.5:1) on --ground, --surface and --raised in both
- * modes: --ink, --ink-2, --muted, --accent, --success, --warning, --danger and
- * --laurel; also --accent-ink on --accent, --on-figure and --figure-accent on
- * --figure, --danger-ink on --danger, and the --rest-* inks on their fields.
- * --line is decoration only; control borders use --line-strong (3:1).
+ * modes: --ink, --ink-2, --accent, --success, --warning, --danger and --laurel;
+ * also --cta-ink on --cta. --ink-3 and --line are for marks, never for text.
+ * On glass the same names hold deeper values (Glass, below), since anything may
+ * be scrolling under it.
  */
 
 /*
- * Fonts: self-hosted from the @fontsource packages (OFL), so the app renders
- * offline. Written out here rather than imported from the packages, whose
- * per-subset files carry no unicode-range: importing latin and latin-ext
- * together would let the second shadow the first. Only the weights the
- * tokens use, and only the latin (text, figures, × and ·) and latin-ext (the
- * ē of Askēsis) subsets; woff2 only, which the PWA precaches. A weight not
- * listed here falls to the nearest one listed.
- *
- * EB Garamond's default figures are already lining and tabular (Google's build
- * drops lnum but keeps tnum, which maps back to those defaults), so the
- * numeric settings on body hold once self-hosted.
+ * The one shipped face: Cinzel, for the inscriptions (the four tab titles, the
+ * finish, the share card). Everything else is the phone's own type, which needs
+ * no download. Latin-ext holds the ē of Askēsis.
  */
-@font-face {
-  font-family: 'Cinzel';
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url('@fontsource/cinzel/files/cinzel-latin-600-normal.woff2') format('woff2');
-  unicode-range:
-    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
-    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: 'Cinzel';
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url('@fontsource/cinzel/files/cinzel-latin-ext-600-normal.woff2') format('woff2');
-  unicode-range:
-    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
-    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
-    U+A720-A7FF;
-}
 @font-face {
   font-family: 'Cinzel';
   font-style: normal;
@@ -73,135 +43,41 @@
     U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
     U+A720-A7FF;
 }
-@font-face {
-  font-family: 'EB Garamond';
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url('@fontsource/eb-garamond/files/eb-garamond-latin-400-normal.woff2') format('woff2');
-  unicode-range:
-    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
-    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: 'EB Garamond';
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url('@fontsource/eb-garamond/files/eb-garamond-latin-ext-400-normal.woff2') format('woff2');
-  unicode-range:
-    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
-    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
-    U+A720-A7FF;
-}
-@font-face {
-  font-family: 'EB Garamond';
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url('@fontsource/eb-garamond/files/eb-garamond-latin-500-normal.woff2') format('woff2');
-  unicode-range:
-    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
-    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: 'EB Garamond';
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url('@fontsource/eb-garamond/files/eb-garamond-latin-ext-500-normal.woff2') format('woff2');
-  unicode-range:
-    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
-    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
-    U+A720-A7FF;
-}
-@font-face {
-  font-family: 'EB Garamond';
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url('@fontsource/eb-garamond/files/eb-garamond-latin-600-normal.woff2') format('woff2');
-  unicode-range:
-    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
-    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: 'EB Garamond';
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url('@fontsource/eb-garamond/files/eb-garamond-latin-ext-600-normal.woff2') format('woff2');
-  unicode-range:
-    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
-    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
-    U+A720-A7FF;
-}
-@font-face {
-  font-family: 'EB Garamond';
-  font-style: italic;
-  font-weight: 400;
-  font-display: swap;
-  src: url('@fontsource/eb-garamond/files/eb-garamond-latin-400-italic.woff2') format('woff2');
-  unicode-range:
-    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
-    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: 'EB Garamond';
-  font-style: italic;
-  font-weight: 400;
-  font-display: swap;
-  src: url('@fontsource/eb-garamond/files/eb-garamond-latin-ext-400-italic.woff2') format('woff2');
-  unicode-range:
-    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
-    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
-    U+A720-A7FF;
-}
 
 /* ------------------------------------------------------------------------
    Scale: the same in both modes
    ------------------------------------------------------------------------ */
 :root {
-  /* Families. Cinzel is inscription capitals: tab words, names, labels,
-     buttons. EB Garamond is everything read, and every number, set in
-     tabular lining figures (see body). --font-num is its own token so a
-     numeral face can change without touching text. */
-  --font-display: 'Cinzel', 'Trajan Pro', Optima, Georgia, serif;
-  --font-text: 'EB Garamond', 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
-  --font-num: 'EB Garamond', 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+  /* Families. --font-text is the phone's own (San Francisco). --font-num is its
+     serif (New York): names of lifts and sessions, and every figure that is
+     data. --font-display is the inscription. */
+  --font-text: -apple-system, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  --font-num: ui-serif, 'New York', 'Iowan Old Style', Palatino, Georgia, serif;
+  --font-display: 'Cinzel', 'Trajan Pro', Georgia, serif;
 
-  /* Type scale. Garamond sets small, so text starts at 15px; nothing an
-     input holds is under 16px (iOS zooms below it). */
-  --fs-label: 0.75rem; /* 12  caps labels, Cinzel */
-  --fs-meta: 0.9375rem; /* 15  italic meta lines */
-  --fs-body: 1.0625rem; /* 17  body, rows of text */
-  --fs-lead: 1.25rem; /* 20  card titles, dialog titles */
-  --fs-name: 0.9375rem; /* 15  exercise names, Cinzel caps */
-  --fs-title: 1.375rem; /* 22  screen titles, Cinzel */
-  --fs-tab: 1rem; /* 16  tab words, Cinzel */
-  --fs-tab-en: 0.8125rem; /* 13  English under a tab word */
-  --fs-row: 1.25rem; /* 20  set-row figures */
-  --fs-row-active: 1.75rem; /* 28  the set being entered */
-  --fs-stat: 2.25rem; /* 36  finish and progress headline figures */
-  --fs-readout: 3.25rem; /* 52  rest countdown in the header */
-  --fs-entry: 3.5rem; /* 56  load and reps in the entry panel */
-  --fs-rest: clamp(7.5rem, 38vw, 10rem); /* 142 at 375px: rest takeover, read from 2 m */
+  /* Type scale: iOS's own text styles at the default size. */
+  --fs-caption: 12px;
+  --fs-foot: 13px;
+  --fs-meta: 15px;
+  --fs-body: 17px;
+  --fs-lead: 20px; /* section heads, names of lifts */
+  --fs-title: 24px; /* a card's title */
+  --fs-large: 34px; /* a screen's title */
+  --fs-stat: 40px; /* headline figures */
+  --fs-row: 21px; /* a set's figures */
+  --fs-entry: 32px; /* load and reps being entered */
+  --fs-rest: clamp(120px, 40vw, 172px); /* the rest, read from 2 m */
 
   --fw-text: 400;
   --fw-medium: 500;
   --fw-strong: 600;
-  --fw-num: 600; /* figures are a weight heavier than text so they carry */
+  --fw-num: 600;
   --fw-display: 700;
 
   --lh-num: 1;
-  --lh-tight: 1.1;
-  --lh-snug: 1.25;
-  --lh-body: 1.45;
-
-  --ls-caps: 0.16em; /* small caps labels */
-  --ls-name: 0.08em; /* exercise names */
-  --ls-display: 0.12em; /* titles and buttons */
-  --ls-num: 0.01em;
+  --lh-tight: 1.15;
+  --lh-snug: 1.3;
+  --lh-body: 1.4;
 
   /* Spacing: 4px base. */
   --space-1: 4px;
@@ -214,311 +90,288 @@
   --space-10: 40px;
   --space-12: 48px;
   --space-16: 64px;
-  --gutter: 16px;
+  --gutter: 16px; /* cards to the screen's edge */
+  --gutter-text: 20px; /* titles and section heads, in line with a card's curve */
 
-  /* Radii: crisp like a potter's edge, softened just enough to read as
-     touchable. */
-  --radius-xs: 2px;
-  --radius-sm: 5px; /* RPE chips, row bands */
-  --radius-md: 8px; /* buttons, cards, fields */
-  --radius-lg: 14px; /* sheets, dialogs */
+  /* Radii: the bigger the thing, the rounder. */
+  --radius-sm: 12px; /* chips, set rows */
+  --radius-md: 16px; /* controls inside a card */
+  --radius-lg: 24px; /* cards */
+  --radius-xl: 34px; /* sheets */
   --radius-pill: 999px;
 
   /* Tap targets. --tap is the floor for anything tappable; --tap-bench is
      for what is pressed with a sweaty thumb mid-session. */
   --tap: 44px;
-  --tap-bench: 56px;
+  --tap-bench: 54px;
 
-  /* Lines. */
-  --hairline: 1px;
+  --hairline: 0.5px;
   --stroke: 1.5px;
   --stroke-strong: 2px;
 
-  /* Motion. */
-  --dur-press: 90ms;
-  --dur-fast: 160ms;
-  --dur-base: 240ms; /* sheets, panels, collapses */
-  --dur-enter: 380ms; /* rest takeover */
-  --dur-roll: 900ms; /* boulder rolls one set further */
-  --dur-settle: 1800ms; /* boulder arrives at the top */
+  /* Motion. --ease-spring is the curve of an iOS sheet; it settles, it never bounces. */
+  --dur-press: 120ms;
+  --dur-fast: 180ms;
+  --dur-base: 280ms;
+  --dur-enter: 420ms; /* sheets, screens */
+  --dur-roll: 900ms; /* the boulder rolls one set further */
+  --dur-settle: 1600ms; /* the boulder arrives at the top */
   --dur-pulse: 2400ms; /* overtime breathing */
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-in: cubic-bezier(0.5, 0, 0.75, 0);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-roll: cubic-bezier(0.33, 0, 0.15, 1);
   --ease-settle: cubic-bezier(0.3, 0.7, 0.3, 1);
 
-  /* Layers. The undo toast sits over the rest takeover, which follows a
-     saved set. */
+  /* Layers. */
   --z-content: 0;
   --z-sticky: 10;
   --z-tabbar: 20;
-  --z-banner: 25;
-  --z-sheet: 30;
-  --z-takeover: 40;
+  --z-takeover: 30;
+  --z-sheet: 40;
   --z-toast: 50;
-  --z-dialog: 60;
+  --z-menu: 60;
+  --z-dialog: 70;
+  --z-notice: 80;
+  --z-status: 90;
 
   /* Safe areas (index.html sets viewport-fit=cover). */
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
-  --tabbar-h: 64px;
-  --tabbar-total: calc(var(--tabbar-h) + var(--safe-bottom));
-  --header-h: 44px;
+  --bar-h: 52px; /* the navigation bar */
+  --tabbar-h: 62px;
+  /* The tab bar floats clear of the edge, and of the home indicator where there is one. */
+  --tabbar-gap: max(12px, calc(var(--safe-bottom) - 12px));
 
   /* The Greek key, on an exact 8 x 7 grid: line and ground both one unit,
      every turn square, the tile seamless. Used as a mask so it takes any
      colour: background: currentColor. Draw it at a whole-pixel unit. */
   --meander-key: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 7' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h1v7H0zM1 0h6v1H1zM6 1h1v6H6zM7 6h1v1H7zM2 4h4v1H2zM2 2h1v2H2zM3 2h2v1H3z'/%3E%3C/svg%3E");
-  --meander-unit: 1.5px; /* 12 x 10.5 tile; 2px on the takeover, 6px on the share card */
+  --meander-unit: 1.5px;
 }
 
 /* ------------------------------------------------------------------------
-   Light: clay
-   ------------------------------------------------------------------------ */
-:root {
-  color-scheme: light dark; /* the phone decides; Light and Dark below override it */
-
-  /* Surfaces, back to front. */
-  --ground: #e8c29c; /* the unglazed clay */
-  --ground-deep: #ddb28a; /* foot of the page gradient */
-  --surface: #f0d5b6; /* cards, tab bar */
-  --raised: #f6e2c9; /* sheets, dialogs, toasts */
-  --sunken: #dbae84; /* tracks, wells, skeletons */
-  --sheen: rgba(255, 240, 215, 0.38); /* the slip's soft shine, top-left */
-
-  /* Ink. */
-  --ink: #1e140f; /* black glaze */
-  --ink-2: #4f3424;
-  --muted: #6b4730; /* still AA on every surface */
-  --line: #c4966f; /* hairlines; decoration only */
-  --line-strong: #7e5639; /* control borders, 3:1 */
-
-  /* Accent: fired terracotta. Current, target, attention, links. */
-  --accent: #8f3516;
-  --accent-strong: #742a10; /* pressed */
-  --accent-ink: #fcebd5; /* text on --accent */
-  --accent-wash: #e9bc9a;
-
-  /* The glaze/clay pair. --glaze and --clay are the two materials; --figure
-     is whichever one figures are drawn in on this mode's ground (glaze on
-     clay here, clay on glaze in dark), --on-figure is text or incision on a
-     figure. Inversions (the active set, primary buttons, selected chips, the
-     hill) use the role pair, so they flip with the mode. */
-  --glaze: #1e140f;
-  --clay: #f0cfa4;
-  --figure: #1e140f;
-  --on-figure: #f0cfa4;
-  --figure-accent: #f3a06c; /* accent on a figure: "now" on the active row */
-
-  /* States. Each ships with its glyph and words, never colour alone. */
-  --success: #245e52; /* verdigris: done, saved, synced */
-  --success-wash: #d2cfb2;
-  --warning: #774509; /* ochre: conflicts, storage at risk */
-  --warning-wash: #f0d08e;
-  --danger: #93182b; /* added red: delete, discard */
-  --danger-ink: #fcebd5;
-  --danger-wash: #ebb6a6;
-  --laurel: #5e540b; /* records: the victor's gilded laurel */
-  --laurel-fill: #a88a1c; /* the leaf glyph */
-  --laurel-wash: #e2d29a;
-
-  /* Rest takeover: always the black glaze, so a rest reads at a glance from
-     the bench and an awake screen costs little on OLED. */
-  --rest-field: #1b120d;
-  --rest-surface: #2a1d15;
-  --rest-ink: #f2d2a8;
-  --rest-muted: #b48a66;
-  --rest-accent: #f3a06c;
-  --rest-track: #4a3426;
-  --rest-over: #a8401a;
-  --rest-over-2: #8e340f;
-  --rest-over-ink: #fdebd3;
-
-  /* The statue: always a clay figure on a glaze panel, a true red-figure
-     painting in both modes. Volume steps run one hue, skin to deep red. */
-  --statue-field: #1e140f;
-  --statue-line: #120c08; /* relief line, contours */
-  --statue-dilute: #8a5a36; /* dilute glaze, minor anatomy */
-  --vol-0: #edc49b; /* untrained: bare skin */
-  --vol-1: #e2a06e;
-  --vol-2: #cf7a45;
-  --vol-3: #b0532a;
-  --vol-4: #84330f;
-
-  /* Charts. */
-  --chart-line: #1e140f;
-  --chart-area: #d7bea2; /* --figure at 12% on --surface */
-  --chart-grid: #d2ab86;
-  --chart-strata: #c4966f;
-
-  /* Elevation: warm umber shadows, a fired highlight on top edges. */
-  --shadow-1: inset 0 1px 0 rgba(255, 244, 228, 0.55), 0 1px 2px rgba(74, 38, 14, 0.14);
-  --shadow-2:
-    inset 0 1px 0 rgba(255, 244, 228, 0.55), 0 2px 6px rgba(74, 38, 14, 0.16),
-    0 1px 2px rgba(74, 38, 14, 0.1);
-  --shadow-3: 0 -8px 24px rgba(74, 38, 14, 0.18), 0 -1px 0 rgba(74, 38, 14, 0.1);
-  --shadow-4: 0 16px 40px rgba(40, 18, 6, 0.3), 0 2px 6px rgba(40, 18, 6, 0.16);
-  --scrim: rgba(30, 20, 15, 0.45);
-  --focus-ring: 0 0 0 2px var(--ground), 0 0 0 4px var(--accent);
-}
-
-/* ------------------------------------------------------------------------
-   Dark: the black glaze
+   Colour: each token holds its marble and its glaze value
    ------------------------------------------------------------------------ */
 /*
- * The glaze applies when the phone is dark and the lifter has not chosen
- * Light, or when they have chosen Dark (`data-theme` on <html>, set by
- * src/ui/theme.ts and by the script in index.html). CSS cannot share one rule
- * between a media query and an attribute, so the list is written twice and the
- * two copies must match: change a token in both.
+ * light-dark() picks by the element's own color-scheme, so the phone's mode, the
+ * lifter's choice (`data-theme` on <html>, set by src/ui/theme.ts and the script
+ * in index.html) and a `.glaze` panel all switch the same one list.
  */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    --ground: #15100c;
-    --ground-deep: #100c09;
-    --surface: #1f1812;
-    --raised: #2a2019;
-    --sunken: #0d0a07;
-    --sheen: rgba(226, 166, 117, 0.07); /* the glaze's metallic gleam */
+:root {
+  color-scheme: light dark;
 
-    --ink: #efcda6; /* reserved clay */
-    --ink-2: #c9a27c;
-    --muted: #a6825f;
-    --line: #3a2b20;
-    --line-strong: #8e6a48;
+  /* Surfaces, back to front. */
+  --ground: light-dark(#efefed, #0c0907); /* marble; glaze */
+  --surface: light-dark(#ffffff, #1b1512); /* cards */
+  --raised: light-dark(#f6f6f4, #1b1512); /* sheets, whose cards are --surface */
+  --float: light-dark(#ffffff, #2c231e); /* the segmented thumb, cards on a sheet */
+  --fill: light-dark(rgb(23 17 13 / 0.06), rgb(247 235 223 / 0.09)); /* wells, quiet buttons */
+  --fill-strong: light-dark(rgb(23 17 13 / 0.13), rgb(247 235 223 / 0.17)); /* the same, pressed */
 
-    --accent: #ee8a52;
-    --accent-strong: #f6a574; /* pressed lightens on glaze */
-    --accent-ink: #1a0e07;
-    --accent-wash: #3f2619;
+  --ink: light-dark(#17110d, #f7ebdf);
+  --ink-2: light-dark(#645a53, #b8a799); /* second lines, labels */
+  --ink-3: light-dark(#9b918a, #75675c); /* chevrons, placeholders, disabled */
+  --line: light-dark(rgb(23 17 13 / 0.12), rgb(247 235 223 / 0.13));
+  --line-strong: light-dark(
+    rgb(23 17 13 / 0.45),
+    rgb(247 235 223 / 0.45)
+  ); /* a ring that means something */
 
-    --glaze: #15100c;
-    --clay: #e2a675;
-    --figure: #e2a675;
-    --on-figure: #1a110b;
-    --figure-accent: #74280b;
+  /* The one tint: fired terracotta. What can be tapped, and where you are. */
+  --accent: light-dark(#ab3a13, #f08a54);
+  --accent-wash: light-dark(#f7e5dc, #3a2318);
+  --cta: light-dark(#ab3a13, #e8854f);
+  --cta-press: light-dark(#8c2e0d, #f39a68);
+  --cta-ink: light-dark(#ffffff, #1a0e07);
 
-    --success: #7cc2ae;
-    --success-wash: #1e302b;
-    --warning: #e9a84e;
-    --warning-wash: #3a2c14;
-    --danger: #ff8f9e;
-    --danger-ink: #1a0e07;
-    --danger-wash: #3e2226;
-    --laurel: #d9c35a;
-    --laurel-fill: #d9c35a;
-    --laurel-wash: #33301a;
+  /* The two materials of a vase. --figure is what figures are painted in, --on-figure the
+     glaze shown through them; both hold only inside `.glaze`. */
+  --glaze: #1b1512;
+  --clay: #e6ad7c;
+  --figure: light-dark(#17110d, #e6ad7c);
+  --on-figure: light-dark(#ffffff, #1b1512);
+  --figure-num: #f2d2a8; /* a headline figure on a panel */
+  /* A look with more pigments than one sets --paint-hill, --paint-stone and --paint-man
+     too; the drawings fall back on --figure. */
+  --tile: light-dark(#1b1512, #382b22); /* the small square a list row leads with */
+  --tile-ink: #e6ad7c;
+  --thumb: light-dark(#ffffff, #54443a); /* what slides in a segmented control */
+  /* Behind the phone's clock and battery, which older installs write in white. */
+  --status: light-dark(#1b1512, #0c0907);
 
-    --rest-field: #0e0a07;
-    --rest-surface: #1f1610;
-    --rest-ink: #ebc29a;
-    --rest-muted: #a07e5e;
-    --rest-accent: #e8925a;
-    --rest-track: #3a2b20;
-    --rest-over: #a23f18;
-    --rest-over-2: #872f0e;
-    --rest-over-ink: #fdebd3;
+  /* States. Each ships with its glyph and words, never colour alone. */
+  --success: light-dark(#23614f, #7cc2ae); /* verdigris */
+  --success-wash: light-dark(#dfece7, #1d2f2a);
+  --warning: light-dark(#7a4806, #e9a84e); /* ochre */
+  --warning-wash: light-dark(#f8ebd2, #38290f);
+  --danger: light-dark(#b0142b, #ff8f9e);
+  --danger-wash: light-dark(#f9e2e2, #3c2023);
+  --danger-ink: light-dark(#ffffff, #1a0e07);
+  --laurel: light-dark(#665707, #d9c35a); /* records: the victor's gilded laurel */
+  --laurel-fill: light-dark(#a88a1c, #d9c35a);
+  --laurel-wash: light-dark(#f3edcf, #2f2b14);
 
-    --statue-field: #1a130e;
-    --statue-line: #0e0a07;
-    --statue-dilute: #7e5232;
-    --vol-0: #d69e6e;
-    --vol-1: #cc8352;
-    --vol-2: #ba6234;
-    --vol-3: #9c441c;
-    --vol-4: #76290b;
+  /* The rest, read across a room: dark in every mode. Past its time, the kiln. */
+  --rest-ground: #120c09;
+  --rest-over: #a23f18;
+  --rest-over-2: #872f0e;
 
-    --chart-line: #efcda6;
-    --chart-area: #3a2c20;
-    --chart-grid: #2e231a;
-    --chart-strata: #4a3828;
+  /* How much a muscle worked, from none: one hue, deepening. */
+  --vol-0: #f2d3ad;
+  --vol-1: #e8ad78;
+  --vol-2: #d27f48;
+  --vol-3: #ac4f21;
+  --vol-4: #7c2a0c;
 
-    /* On glaze a shadow barely shows; a clay rim on top edges does the
-       lifting instead. */
-    --shadow-1: inset 0 1px 0 rgba(239, 205, 166, 0.05), 0 1px 2px rgba(0, 0, 0, 0.5);
-    --shadow-2: inset 0 1px 0 rgba(239, 205, 166, 0.06), 0 4px 10px rgba(0, 0, 0, 0.55);
-    --shadow-3: inset 0 1px 0 rgba(239, 205, 166, 0.08), 0 -10px 30px rgba(0, 0, 0, 0.65);
-    --shadow-4: inset 0 1px 0 rgba(239, 205, 166, 0.08), 0 18px 44px rgba(0, 0, 0, 0.7);
-    --scrim: rgba(0, 0, 0, 0.62);
-  }
+  /* Charts, always inside `.glaze`. */
+  --chart-line: #f7ebdf;
+  --chart-area: #e6ad7c;
+  --chart-grid: rgb(226 166 117 / 0.16);
+  --chart-strata: #1b1512;
+  /* Whose work a bar is, in the pigments of a painted vase; told apart by any eye,
+     checked in this order on the glaze. The last is for work of no lift. */
+  --lift-squat: #cc6431;
+  --lift-bench: #3d85c6;
+  --lift-deadlift: #b98f1c;
+  --lift-none: #7a685b;
+
+  /* Glass: how much of its own colour it keeps, and what it does to what is under it.
+     --glass-tint-deep is for a pane that is itself a colour. */
+  --glass-tint: 69%;
+  --glass-tint-deep: 84%;
+  --glass-lens: blur(24px) saturate(1.8);
+  --glass-solid: light-dark(#fffbf6, #231a15);
+  --glass-sheen: linear-gradient(
+    light-dark(rgb(255 255 255 / 0.28), rgb(255 236 218 / 0.06)),
+    transparent 60%
+  );
+  --glass: color-mix(in srgb, var(--glass-solid) var(--glass-tint), transparent);
+  /* Light catches the top edge and runs round the rest; the shadow lifts it. */
+  --shadow-glass:
+    inset 0 1px 0.5px light-dark(rgb(255 255 255 / 0.95), rgb(255 236 218 / 0.3)),
+    inset 0 0 0 0.5px light-dark(rgb(255 255 255 / 0.5), rgb(255 236 218 / 0.13)),
+    0 0 0 0.5px light-dark(rgb(40 26 16 / 0.1), rgb(0 0 0 / 0.5)),
+    0 8px 28px light-dark(rgb(40 26 16 / 0.2), rgb(0 0 0 / 0.45));
+
+  --shadow-sheet: 0 -6px 34px light-dark(rgb(40 26 16 / 0.16), rgb(0 0 0 / 0.6));
+  --shadow-float:
+    0 0 0 0.5px var(--line), 0 14px 44px light-dark(rgb(40 26 16 / 0.24), rgb(0 0 0 / 0.7));
+  --scrim: light-dark(rgb(23 17 13 / 0.34), rgb(0 0 0 / 0.6));
+}
+
+/*
+ * The fresco: a painted wall of the Aegean Bronze Age. Plaster by day, the deep
+ * blue ground by night; red ochre for the one button, Egyptian blue for what can
+ * be tapped, and the panels painted with both.
+ */
+:root[data-look='fresco'] {
+  --ground: light-dark(#f3e6cf, #0c1824);
+  --surface: light-dark(#fffaf0, #14263a);
+  --raised: light-dark(#faf1e0, #14263a);
+  --float: light-dark(#fffdf7, #213850);
+  --fill: light-dark(rgb(74 44 20 / 0.08), rgb(210 228 245 / 0.1));
+  --fill-strong: light-dark(rgb(74 44 20 / 0.16), rgb(210 228 245 / 0.18));
+
+  --ink: light-dark(#2a1a12, #f6ead6);
+  --ink-2: light-dark(#654c3c, #b7c0c8);
+  --ink-3: light-dark(#a08a76, #6f8294);
+  --line: light-dark(rgb(74 44 20 / 0.16), rgb(210 228 245 / 0.15));
+  --line-strong: light-dark(rgb(74 44 20 / 0.5), rgb(210 228 245 / 0.48));
+
+  --accent: light-dark(#1c5382, #86bdea);
+  --accent-wash: light-dark(#dbe6ea, #1d3a55);
+  --cta: light-dark(#a53a22, #e0764f);
+  --cta-press: light-dark(#862b17, #ee8f6b);
+
+  --glaze: light-dark(#f0dfbf, #14263a);
+  --clay: light-dark(#a53a22, #f0c48a);
+  --figure: light-dark(#a53a22, #e39a62);
+  --on-figure: light-dark(#f7ebd3, #14263a);
+  --figure-num: light-dark(#a53a22, #f0c48a);
+  --paint-hill: light-dark(#2b6a9c, #4d8dbd);
+  --paint-stone: light-dark(#b9502f, #cf6a45);
+  --paint-man: light-dark(#8f3019, #e39a62);
+  --tile: light-dark(#1f5a8a, #24496c);
+  --tile-ink: #f6ead6;
+  --thumb: light-dark(#fffdf7, #3a5a7a);
+  --status: light-dark(#173f63, #0c1824);
+
+  --success: light-dark(#20594a, #7cc2ae);
+  --success-wash: light-dark(#dfe8dc, #17373f);
+  --warning: light-dark(#734206, #e9a84e);
+  --warning-wash: light-dark(#f8e4bd, #33332f);
+  --danger: light-dark(#a3122a, #ff9aa6);
+  --danger-wash: light-dark(#f8dcd3, #3a2a3c);
+  --laurel: light-dark(#5f5106, #dfc95f);
+  --laurel-fill: light-dark(#a07f12, #dfc95f);
+  --laurel-wash: light-dark(#efe5b8, #2c3634);
+
+  --rest-ground: #0e2135;
+  --rest-over: #9c3a22;
+  --rest-over-2: #802b17;
+
+  --vol-0: light-dark(#f3d6a8, #f0d3a6);
+  --vol-1: light-dark(#e9ae74, #e5aa72);
+  --vol-2: light-dark(#d57a46, #d27845);
+  --vol-3: light-dark(#ae4725, #b04b29);
+  --vol-4: light-dark(#7a2212, #84301c);
+
+  --chart-line: light-dark(#1f4f7d, #f6ead6);
+  --chart-area: light-dark(#ad6f17, #d9a047);
+  --chart-grid: light-dark(rgb(31 79 125 / 0.2), rgb(210 228 245 / 0.16));
+  --chart-strata: light-dark(#f0dfbf, #14263a);
+  --lift-squat: light-dark(#c04a22, #cc6431);
+  --lift-bench: light-dark(#2f6fa8, #3d85c6);
+  --lift-deadlift: light-dark(#9a7a10, #b98f1c);
+  --lift-none: light-dark(#7d6a58, #7d8b97);
+
+  /* The grain of the wall, under the page and its panels; cards are plain, to read on. */
+  --plaster: url('./ui/art/fresco/plaster.webp');
+
+  --glass-solid: light-dark(#fffaf0, #1a3048);
+  --glass-sheen: linear-gradient(
+    light-dark(rgb(255 255 255 / 0.28), rgb(210 228 245 / 0.07)),
+    transparent 60%
+  );
 }
 
 :root[data-theme='light'] {
   color-scheme: light;
 }
-
 :root[data-theme='dark'] {
   color-scheme: dark;
+}
 
-  --ground: #15100c;
-  --ground-deep: #100c09;
-  --surface: #1f1812;
-  --raised: #2a2019;
-  --sunken: #0d0a07;
-  --sheen: rgba(226, 166, 117, 0.07); /* the glaze's metallic gleam */
+/* A painted panel. The vase's is black glaze and clay figures, whatever the mode
+   around it; the fresco's is the wall itself, and has the page's day and night. */
+.glaze {
+  color-scheme: dark;
+  background-color: var(--glaze);
+  color: var(--ink);
+}
+[data-look='fresco'] .glaze {
+  color-scheme: inherit;
+  background: var(--plaster) 0 0 / 256px var(--glaze);
+  background-blend-mode: soft-light;
+}
 
-  --ink: #efcda6; /* reserved clay */
-  --ink-2: #c9a27c;
-  --muted: #a6825f;
-  --line: #3a2b20;
-  --line-strong: #8e6a48;
-
-  --accent: #ee8a52;
-  --accent-strong: #f6a574; /* pressed lightens on glaze */
-  --accent-ink: #1a0e07;
-  --accent-wash: #3f2619;
-
-  --glaze: #15100c;
-  --clay: #e2a675;
-  --figure: #e2a675;
-  --on-figure: #1a110b;
-  --figure-accent: #74280b;
-
-  --success: #7cc2ae;
-  --success-wash: #1e302b;
-  --warning: #e9a84e;
-  --warning-wash: #3a2c14;
-  --danger: #ff8f9e;
-  --danger-ink: #1a0e07;
-  --danger-wash: #3e2226;
-  --laurel: #d9c35a;
-  --laurel-fill: #d9c35a;
-  --laurel-wash: #33301a;
-
-  --rest-field: #0e0a07;
-  --rest-surface: #1f1610;
-  --rest-ink: #ebc29a;
-  --rest-muted: #a07e5e;
-  --rest-accent: #e8925a;
-  --rest-track: #3a2b20;
-  --rest-over: #a23f18;
-  --rest-over-2: #872f0e;
-  --rest-over-ink: #fdebd3;
-
-  --statue-field: #1a130e;
-  --statue-line: #0e0a07;
-  --statue-dilute: #7e5232;
-  --vol-0: #d69e6e;
-  --vol-1: #cc8352;
-  --vol-2: #ba6234;
-  --vol-3: #9c441c;
-  --vol-4: #76290b;
-
-  --chart-line: #efcda6;
-  --chart-area: #3a2c20;
-  --chart-grid: #2e231a;
-  --chart-strata: #4a3828;
-
-  /* On glaze a shadow barely shows; a clay rim on top edges does the
-     lifting instead. */
-  --shadow-1: inset 0 1px 0 rgba(239, 205, 166, 0.05), 0 1px 2px rgba(0, 0, 0, 0.5);
-  --shadow-2: inset 0 1px 0 rgba(239, 205, 166, 0.06), 0 4px 10px rgba(0, 0, 0, 0.55);
-  --shadow-3: inset 0 1px 0 rgba(239, 205, 166, 0.08), 0 -10px 30px rgba(0, 0, 0, 0.65);
-  --shadow-4: inset 0 1px 0 rgba(239, 205, 166, 0.08), 0 18px 44px rgba(0, 0, 0, 0.7);
-  --scrim: rgba(0, 0, 0, 0.62);
+/* Where the blur is not to be had, or not wanted, a clear pane would only be hard to read. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --glass-tint: 100%;
+    --glass-tint-deep: 100%;
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root {
+    --glass-tint: 100%;
+    --glass-tint-deep: 100%;
+    --glass-lens: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -526,7 +379,7 @@
     --dur-press: 0ms;
     --dur-fast: 0ms;
     --dur-base: 0ms;
-    --dur-enter: 120ms; /* a fade only */
+    --dur-enter: 0ms;
     --dur-roll: 0ms;
     --dur-settle: 0ms;
     --dur-pulse: 0ms; /* overtime holds still; the colour says it */
@@ -542,21 +395,25 @@
   box-sizing: border-box;
 }
 
+html {
+  background: var(--ground);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scrollbar-width: none;
+  /* What scrolls into view stays clear of the bar and of whatever is docked (kit/dock.ts). */
+  scroll-padding: calc(var(--bar-h) + var(--safe-top)) 0 var(--dock, var(--safe-bottom));
+}
+
 body {
   margin: 0;
   min-height: 100dvh;
-  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
-  background:
-    radial-gradient(120% 55% at 18% 0%, var(--sheen), transparent 60%),
-    linear-gradient(180deg, var(--ground) 0%, var(--ground-deep) 100%);
+  background: var(--plaster, none) 0 0 / 256px var(--ground);
+  background-blend-mode: soft-light;
   color: var(--ink);
   font: var(--fw-text) var(--fs-body) / var(--lh-body) var(--font-text);
-  /* Every number in the app lines up and stands on the baseline. */
   font-variant-numeric: lining-nums tabular-nums;
-  font-feature-settings: 'lnum', 'tnum';
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
-  text-rendering: optimizeLegibility;
   /* An app, not a page: holding a card offers its actions (kit/longpress.ts),
      never a text selection or the phone's own callout. Fields still select. */
   -webkit-user-select: none;
@@ -568,22 +425,20 @@ h1,
 h2,
 h3 {
   margin: 0;
-  font-family: var(--font-display);
-  font-weight: var(--fw-display);
-  line-height: var(--lh-snug);
-  letter-spacing: var(--ls-display);
+  font-family: var(--font-text);
+  font-weight: var(--fw-strong);
+  line-height: var(--lh-tight);
   text-wrap: balance;
 }
 h1 {
-  font-size: var(--fs-title);
+  font-size: var(--fs-large);
+  font-weight: var(--fw-display);
 }
 h2 {
   font-size: var(--fs-lead);
 }
 h3 {
-  font-size: var(--fs-name);
-  letter-spacing: var(--ls-name);
-  text-transform: uppercase;
+  font-size: var(--fs-body);
 }
 
 p {
@@ -592,8 +447,7 @@ p {
 
 a {
   color: var(--accent);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
+  text-decoration: none;
 }
 
 button,
@@ -602,6 +456,7 @@ select,
 textarea {
   font: inherit;
   color: inherit;
+  letter-spacing: inherit;
 }
 
 input:not([readonly]),
@@ -619,39 +474,50 @@ button {
   cursor: pointer;
   touch-action: manipulation; /* no double-tap zoom delay */
 }
+button:disabled {
+  cursor: default;
+}
 
-/* Fields read like a note: a line to write on, the accent where you are. */
 input,
 textarea,
 select {
   min-height: var(--tap);
-  padding: var(--space-1) 0;
+  padding: 10px 14px;
   border: 0;
-  border-bottom: var(--hairline) solid var(--line-strong);
-  border-radius: 0;
-  background: none;
-  font-size: max(16px, 1em);
+  border-radius: var(--radius-sm);
+  background: var(--fill);
+  font-size: max(16px, 1em); /* iOS zooms into a field under 16 */
+  appearance: none;
+}
+textarea {
+  display: block;
+  width: 100%;
+  line-height: var(--lh-body);
+  resize: none;
 }
 input:focus,
 textarea:focus,
 select:focus {
   outline: none;
-  border-bottom: var(--stroke-strong) solid var(--accent);
+  box-shadow: inset 0 0 0 var(--stroke-strong) var(--accent);
 }
 ::placeholder {
-  color: var(--muted);
+  color: var(--ink-3);
   opacity: 1;
 }
 
 :focus-visible {
+  outline: var(--stroke-strong) solid var(--accent);
+  outline-offset: 2px;
+}
+/* What takes the focus only so a screen reader starts there. */
+[tabindex='-1']:focus {
   outline: none;
-  box-shadow: var(--focus-ring);
-  border-radius: var(--radius-sm);
 }
 
 ::selection {
   background: var(--accent);
-  color: var(--accent-ink);
+  color: var(--cta-ink);
 }
 
 hr {
@@ -661,157 +527,44 @@ hr {
 }
 
 /* ------------------------------------------------------------------------
-   Utilities
+   Text
    ------------------------------------------------------------------------ */
 
-/* Letter-spaced inscription label. */
-.caps {
+/* The inscription: the four tab titles and the finish, nothing else. */
+.inscription {
   font-family: var(--font-display);
-  font-size: var(--fs-label);
-  font-weight: var(--fw-strong);
-  letter-spacing: var(--ls-caps);
-  text-transform: uppercase;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+/* The name of a lift, a session, a template. */
+.name {
+  font-family: var(--font-num);
+  font-weight: var(--fw-display);
   line-height: var(--lh-tight);
 }
 
-/* Figures for columns and clocks. On by default in body; this restates it
-   where a component sets another font. */
+/* A figure that is data. Size it where it stands. */
+.figure-num,
 .tabular {
   font-family: var(--font-num);
-  font-variant-numeric: lining-nums tabular-nums;
-  font-feature-settings: 'lnum', 'tnum';
-  letter-spacing: var(--ls-num);
-}
-
-/* A big figure: entry panel, readouts, stats. Size it with a --fs token. */
-.figure-num {
-  font-family: var(--font-num);
   font-weight: var(--fw-num);
-  line-height: var(--lh-num);
   font-variant-numeric: lining-nums tabular-nums;
-  font-feature-settings: 'lnum', 'tnum';
-  letter-spacing: var(--ls-num);
+}
+.figure-num {
+  line-height: var(--lh-num);
 }
 
+/* A second line: what qualifies the line above. */
 .meta {
   font-size: var(--fs-meta);
-  font-style: italic;
   color: var(--ink-2);
   line-height: var(--lh-snug);
 }
 
-/* The Greek-key band. Colour it with color; scale it with --meander-unit. */
-.meander {
-  display: block;
-  height: calc(var(--meander-unit) * 7);
-  background: currentColor;
-  -webkit-mask: var(--meander-key) center top / calc(var(--meander-unit) * 8) 100% repeat-x;
-  mask: var(--meander-key) center top / calc(var(--meander-unit) * 8) 100% repeat-x;
-}
-/* Framed between two rules, as on a pot's shoulder. */
-.meander-framed {
-  display: block;
-  padding-block: calc(var(--meander-unit) * 2);
-  border-block: var(--hairline) solid currentColor;
-}
-.meander-framed::before {
-  content: '';
-  display: block;
-  height: calc(var(--meander-unit) * 7);
-  background: currentColor;
-  -webkit-mask: var(--meander-key) center top / calc(var(--meander-unit) * 8) 100% repeat-x;
-  mask: var(--meander-key) center top / calc(var(--meander-unit) * 8) 100% repeat-x;
-}
-
-.card {
-  background: var(--surface);
-  border: var(--hairline) solid var(--line);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-1);
-  padding: var(--space-3) var(--space-4);
-}
-.card-current {
-  border: var(--stroke) solid var(--accent);
-  box-shadow:
-    var(--shadow-2),
-    0 0 0 3px var(--accent-wash);
-}
-.card-done {
-  border-color: color-mix(in srgb, var(--success) 40%, var(--line));
-}
-
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--tap);
-  padding: 0 var(--space-4);
-  border: var(--hairline) solid var(--line-strong);
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  color: var(--ink);
-  font-size: var(--fs-meta);
-  white-space: nowrap;
-}
-.chip[aria-pressed='true'],
-.chip[aria-selected='true'] {
-  background: var(--figure);
-  border-color: var(--figure);
-  color: var(--on-figure);
-}
-
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  min-height: var(--tap);
-  padding: 0 var(--space-5);
-  border-radius: var(--radius-md);
-  font-family: var(--font-display);
-  font-size: 0.8125rem;
-  font-weight: var(--fw-display);
-  letter-spacing: var(--ls-display);
-  text-transform: uppercase;
-  transition:
-    background-color var(--dur-press) var(--ease-out),
-    transform var(--dur-press) var(--ease-out);
-}
-.button:active {
-  transform: translateY(1px);
-}
-.button-bench {
-  min-height: var(--tap-bench);
-  font-size: 0.9375rem;
-}
-/* One per screen: the potter's double ring marks it. */
-.button-primary {
-  background: var(--figure);
-  color: var(--on-figure);
-  box-shadow:
-    0 0 0 2px var(--ground),
-    0 0 0 3.5px var(--figure);
-}
-.button-primary:active {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-.button-quiet {
-  border: var(--stroke) solid var(--line-strong);
-  color: var(--ink);
-  background: transparent;
-}
-.button-quiet:active {
-  background: var(--sunken);
-}
-.button-danger {
-  background: var(--danger);
-  color: var(--danger-ink);
-}
-.button-link {
-  min-height: var(--tap);
-  padding: 0 var(--space-2);
-  color: var(--accent);
+/* What went wrong, said where it happened. */
+.problem {
+  color: var(--danger);
 }
 
 .visually-hidden {
@@ -823,27 +576,125 @@ hr {
   white-space: nowrap;
 }
 
+/* The Greek-key band, for a glaze panel's edge. Colour it with color. */
+.meander {
+  display: block;
+  height: calc(var(--meander-unit) * 7);
+  background: currentColor;
+  -webkit-mask: var(--meander-key) center top / calc(var(--meander-unit) * 8) 100% repeat-x;
+  mask: var(--meander-key) center top / calc(var(--meander-unit) * 8) 100% repeat-x;
+}
+
 /* ------------------------------------------------------------------------
-   Shared pieces many screens draw with plain markup
+   Glass
    ------------------------------------------------------------------------ */
-
-/* A glyph from src/ui/kit/Icon.svelte: 24 grid, 2px square strokes. */
-.ico {
-  width: 22px;
-  height: 22px;
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: square;
-  stroke-linejoin: miter;
+/*
+ * The one material of whatever floats over the page: the tab bar, the session's
+ * bar, menus, toasts, dialogs, the round buttons. Colour and movement come
+ * through it, words do not.
+ *
+ * It blurs what is painted under it, up to the nearest ancestor that is itself
+ * faded, masked or blurred: so a pane is faded by its own opacity, never its
+ * parent's, and glass is not laid inside glass. Each pane is a layer to blur at
+ * every frame of a scroll: four on screen at most, and a fifth while a toast is up.
+ */
+.glass,
+.icon-btn-glass {
+  background: var(--glass-sheen) var(--glass);
+  -webkit-backdrop-filter: blur(24px) saturate(1.8); /* Safari 17 reads no var() here */
+  backdrop-filter: var(--glass-lens);
+  box-shadow: var(--shadow-glass);
 }
-.ico-sm {
-  width: 16px;
-  height: 16px;
+/* The strip a page scrolls away under: the same glass, thinning out instead of ending. */
+.glass-edge {
+  background: color-mix(in srgb, var(--edge, var(--ground)) var(--glass-tint), transparent);
+  -webkit-backdrop-filter: blur(24px) saturate(1.8);
+  backdrop-filter: var(--glass-lens);
+  -webkit-mask: linear-gradient(#000 calc(100% - 18px), transparent);
+  mask: linear-gradient(#000 calc(100% - 18px), transparent);
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .glass,
+  .icon-btn-glass,
+  .glass-edge {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+/* What is written on it, at 4.5:1 with black glaze under it by day and clay by night. */
+.glass,
+.on-glass {
+  --ink-2: light-dark(#3b322c, #ecdfd3);
+  --accent: light-dark(#731e06, #ffbd99);
+  --danger: light-dark(#7e071a, #ffb9c1);
+  --warning: light-dark(#5f3703, #f3bd70);
+  --success: light-dark(#154a3b, #9bd8c6);
+}
+[data-look='fresco'] :is(.glass, .on-glass) {
+  --accent: light-dark(#123f66, #b4d8f7);
+}
+.glass {
+  color: var(--ink);
 }
 
-/* A 44 square holding one glyph. Pressed toggles take the figure colour. */
+/* ------------------------------------------------------------------------
+   Buttons
+   ------------------------------------------------------------------------ */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--tap);
+  padding: 0 var(--space-5);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-strong);
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-press),
+    opacity var(--dur-press),
+    scale var(--dur-press) var(--ease-out);
+}
+.button:active:not(:disabled) {
+  scale: 0.97;
+}
+.button:disabled {
+  opacity: 0.4;
+}
+.button-bench {
+  min-height: var(--tap-bench);
+  font-size: 18px;
+}
+/* One per screen: what this screen is for. */
+.button-primary {
+  background: var(--cta);
+  color: var(--cta-ink);
+}
+.button-primary:active:not(:disabled) {
+  background: var(--cta-press);
+}
+.button-quiet {
+  background: var(--fill);
+  color: var(--ink);
+}
+.button-quiet:active:not(:disabled) {
+  background: var(--fill-strong);
+}
+.button-danger {
+  background: var(--danger-wash);
+  color: var(--danger);
+}
+.button-link {
+  padding: 0 var(--space-2);
+  color: var(--accent);
+  font-weight: var(--fw-text);
+}
+.button-link:active:not(:disabled) {
+  opacity: 0.5;
+}
+
+/* A round glass button for a navigation bar: 44 across, one glyph. */
 .icon-btn {
   display: inline-flex;
   align-items: center;
@@ -851,56 +702,105 @@ hr {
   flex: none;
   width: var(--tap);
   height: var(--tap);
-  border-radius: var(--radius-md);
+  border-radius: 50%;
   color: var(--ink);
+  transition:
+    background-color var(--dur-press),
+    scale var(--dur-press) var(--ease-out);
 }
-.icon-btn[aria-pressed='true'] {
-  background: var(--figure);
-  color: var(--on-figure);
+.icon-btn:active:not(:disabled) {
+  background: var(--fill-strong);
+  scale: 0.94;
+}
+.icon-btn:disabled {
+  color: var(--ink-3);
 }
 
-/* A caps section label over a group, with an optional meta at the right. */
+/* A choice in a line of choices; pressed, it is the one in force. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--fill);
+  color: var(--ink);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  transition: background-color var(--dur-press);
+}
+.chip:active {
+  background: var(--fill-strong);
+}
+.chip[aria-pressed='true'],
+.chip[aria-selected='true'] {
+  background: var(--ink);
+  color: var(--ground);
+}
+
+/* ------------------------------------------------------------------------
+   Cards and lists
+   ------------------------------------------------------------------------ */
+.card {
+  margin-inline: var(--gutter);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+/* The head of a section, with an optional .meta at the right. */
 .sec {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  margin: var(--space-5) var(--gutter) var(--space-2);
-  color: var(--ink-2);
+  gap: var(--space-3);
+  margin: var(--space-6) var(--gutter-text) var(--space-2);
+  font: var(--fw-strong) var(--fs-lead) / var(--lh-snug) var(--font-text);
+  color: var(--ink);
 }
 .sec .meta {
-  font-size: 0.875rem;
-  color: var(--muted);
-}
-/* As a heading it keeps the text face: Cinzel would set its meta in small capitals. */
-h2.sec:not(.caps) {
-  font: var(--fw-text) var(--fs-body) / var(--lh-body) var(--font-text);
-  letter-spacing: normal;
+  font-weight: var(--fw-text);
 }
 
-/* Grouped rows (Agora, templates, later this week): min 56, hairline dividers.
-   Each li (or a button or link filling it) is a row; .grow takes the middle,
-   .t is its label, .s an italic subline, .v a value at the right. */
+/*
+ * A grouped list, as in the phone's own Settings: a ul of rows on one card.
+ * Each li is a row, or an li.row-link whose one button or link is the row. In a
+ * row: .tile (kit/Tile.svelte) at the left, .grow takes the middle with .t its
+ * label and .s a second line, .v a value at the right, .chev the chevron of a
+ * row that opens something.
+ */
 .group {
-  margin: 0 12px;
+  margin: 0 var(--gutter);
   padding: 0;
   overflow: hidden;
   list-style: none;
+  border-radius: var(--radius-lg);
   background: var(--surface);
-  border: var(--hairline) solid var(--line);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-1);
 }
 .group > li {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  min-height: 56px;
-  padding: 6px var(--space-4);
+  min-height: 52px;
+  padding: 8px var(--space-4);
 }
-.group > li + li {
+.group > li + li::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  right: 0;
+  left: var(--inset, var(--space-4));
   border-top: var(--hairline) solid var(--line);
+  pointer-events: none;
 }
-/* A row that is itself the tap target fills its li edge to edge. */
+/* Rows that lead with a tile start their rules after it. */
+.group-tiled {
+  --inset: 58px;
+}
 .group > li.row-link {
   padding: 0;
 }
@@ -910,11 +810,19 @@ h2.sec:not(.caps) {
   align-items: center;
   gap: var(--space-3);
   width: 100%;
-  min-height: 56px;
-  padding: 6px var(--space-4);
+  min-height: 52px;
+  padding: 8px var(--space-4);
   color: inherit;
   text-align: left;
-  text-decoration: none;
+  transition: background-color var(--dur-fast);
+}
+.group > li.row-link > a:active,
+.group > li.row-link > button:active:not(:disabled) {
+  background: var(--fill);
+  transition-duration: 0ms;
+}
+.group > li.row-link > button:disabled {
+  color: var(--ink-3);
 }
 .group .grow {
   flex: 1;
@@ -926,7 +834,8 @@ h2.sec:not(.caps) {
 .group .s {
   display: block;
   overflow: hidden;
-  font: italic var(--fs-meta) / var(--lh-snug) var(--font-text);
+  font-size: 14px;
+  line-height: var(--lh-snug);
   color: var(--ink-2);
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -936,27 +845,33 @@ h2.sec:not(.caps) {
   white-space: nowrap;
 }
 .group .chev {
-  width: 16px;
-  height: 16px;
-  color: var(--muted);
+  width: 14px;
+  height: 14px;
+  color: var(--ink-3);
 }
+/* A row that acts rather than opens: "New template". */
+.group .act {
+  color: var(--accent);
+}
+.group .destroy {
+  color: var(--danger);
+}
+/* What a list needs said under it. */
 .group-foot {
-  margin: 6px var(--gutter) 0;
-  font: italic 0.875rem / 1.35 var(--font-text);
-  color: var(--muted);
+  margin: var(--space-2) var(--gutter-text) 0;
+  font-size: var(--fs-foot);
+  line-height: 1.4;
+  color: var(--ink-2);
 }
 
-/* A labelled field: caps label over a note-style input. */
-/* The gap clears the focus ring, which would otherwise cut through the label. */
+/* A labelled field. */
 .field {
   display: grid;
   gap: 6px;
 }
 .field > label,
 .field > .label {
-  font: var(--fw-strong) var(--fs-label) / 1 var(--font-display);
-  letter-spacing: var(--ls-caps);
-  text-transform: uppercase;
+  font-size: var(--fs-meta);
   color: var(--ink-2);
 }
 .field input,
@@ -965,7 +880,114 @@ h2.sec:not(.caps) {
   width: 100%;
 }
 
-/* What went wrong, said where it happened. */
-.problem {
-  color: var(--danger);
+/* A glyph from src/ui/kit/Icon.svelte: 24 grid, round 2px strokes. */
+.ico {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ico-sm {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2.3;
+}
+
+/* ------------------------------------------------------------------------
+   Going from screen to screen (src/ui/transition.ts sets data-nav)
+   ------------------------------------------------------------------------ */
+/*
+ * A screen opened from another slides in over it and the one beneath gives way,
+ * as in any iOS app; a session rises like a sheet and sinks when minimised.
+ * Tabs switch at once. The tab bar holds still through all of it, and its glass
+ * with it: the picture taken of a pane has nothing under it to blur, so what
+ * holds the picture does the blurring.
+ */
+::view-transition {
+  pointer-events: none; /* a tap during the slide lands on the screen, not on its picture */
+}
+::view-transition-group(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+  animation-duration: var(--dur-enter);
+  animation-timing-function: var(--ease-spring);
+}
+::view-transition-group(tabs),
+::view-transition-group(live) {
+  border-radius: var(--radius-pill);
+  backdrop-filter: var(--glass-lens);
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  mix-blend-mode: normal;
+}
+[data-nav='push']::view-transition-old(root) {
+  animation-name: nav-under-out;
+}
+[data-nav='push']::view-transition-new(root) {
+  animation-name: nav-over-in;
+}
+[data-nav='pop']::view-transition-old(root) {
+  z-index: 1;
+  animation-name: nav-over-out;
+}
+[data-nav='pop']::view-transition-new(root) {
+  animation-name: nav-under-in;
+}
+[data-nav='present']::view-transition-old(root) {
+  animation-name: nav-still;
+}
+[data-nav='present']::view-transition-new(root) {
+  animation-name: nav-rise;
+}
+[data-nav='dismiss']::view-transition-old(root) {
+  z-index: 1;
+  animation-name: nav-sink;
+}
+[data-nav='dismiss']::view-transition-new(root) {
+  animation-name: nav-still;
+}
+@keyframes nav-over-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes nav-over-out {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes nav-under-out {
+  to {
+    transform: translateX(-28%);
+    filter: brightness(0.88);
+  }
+}
+@keyframes nav-under-in {
+  from {
+    transform: translateX(-28%);
+    filter: brightness(0.88);
+  }
+}
+@keyframes nav-rise {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes nav-sink {
+  to {
+    transform: translateY(100%);
+  }
+}
+@keyframes nav-still {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+  }
 }

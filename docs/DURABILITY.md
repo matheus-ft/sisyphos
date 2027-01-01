@@ -37,8 +37,8 @@ Safari generally grants it to installed apps and declines it for pages in a tab 
 one more reason to install rather than bookmark. It does nothing about deliberate
 deletion, and is not a substitute for sync.
 
-**Manual export** (not built yet; `UI.md`, Sync and settings). One tap, no network, hands
-you the file. For the moments when you want a copy in your hand right now.
+**Manual export**, on the Sync page. One tap, no network, hands you the file. For
+the moments when you want a copy in your hand right now.
 
 ## Exposure
 
@@ -96,6 +96,6 @@ your bodyweight history, because they were never only on the old phone.
 ## Conflicts
 
 If two devices change the same thing before either syncs, the version already in
-the repo counts and the other is saved for you. The app tells you at once, full
-screen, and keeps a banner up until you pick one; you lose nothing, and sync
-never stops to ask.
+the repo counts and the other is saved for you. The app tells you as soon as you
+are not training, and keeps a banner up until you pick one; you lose nothing, and
+sync never stops to ask.

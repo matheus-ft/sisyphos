@@ -17,6 +17,7 @@ import {
   headlineOf,
   legendCaption,
   levelsOf,
+  liftFacts,
   labourTabs,
   liftTabs,
   muscleRowText,
@@ -28,6 +29,7 @@ import {
   sparseNote,
   strengthDays,
   strengthTabs,
+  weeklySets,
 } from '../src/ui/athloi';
 import { newSession } from '../src/ui/session';
 import { parseMuscles } from '../src/library/parse';
@@ -65,6 +67,7 @@ const sessions = [
   ]),
 ];
 const today = '2026-10-05';
+const mapOf = (list: Session[]) => new Map(list.map((s) => [s.id, s]));
 
 describe('formatting', () => {
   it('writes counts with halves, e1RMs whole, weights as on a plate', () => {
@@ -90,7 +93,7 @@ describe('the body', () => {
   // A Sunday, so the week holds the 1st and the 2nd.
   const volume = weeklyVolume(sessions, library, muscles, 'this_week', '2026-10-04');
 
-  it('hands the statue a level for every muscle', () => {
+  it('hands the athlete a level for every muscle', () => {
     const levels = levelsOf(volume);
     expect(levels.size).toBe(muscles.length);
     expect(levels.get('quads')).toBeGreaterThan(0);
@@ -106,14 +109,20 @@ describe('the body', () => {
 
   it('says what the shades mean for each window', () => {
     expect(legendCaption('this_week')).toContain('this week');
-    expect(legendCaption('last_4_weeks')).toContain('averaged');
+    expect(legendCaption('last_4_weeks')).toContain('on average');
+  });
+
+  it('gives a muscle its sets a week, averaged over four', () => {
+    expect(weeklySets(11.5, 'this_week')).toBe('11.5');
+    expect(weeklySets(41, 'last_4_weeks')).toBe('10.3');
+    expect(weeklySets(0, 'last_4_weeks')).toBe('0');
   });
 
   it('says how the chosen counting treats the auxiliary muscles', () => {
-    expect(legendCaption('this_week')).toContain('count half');
-    expect(legendCaption('this_week', 'fractional')).toContain('count half');
-    expect(legendCaption('this_week', 'direct')).toContain('only the muscles a lift is for');
-    expect(legendCaption('last_4_weeks', '1:1')).toContain('count in full');
+    expect(legendCaption('this_week')).toContain('half a set');
+    expect(legendCaption('this_week', 'fractional')).toContain('half a set');
+    expect(legendCaption('this_week', 'direct')).toContain('do not count');
+    expect(legendCaption('last_4_weeks', '1:1')).toContain('a full set');
   });
 
   it('offers every counting preset of the definitions, named', () => {
@@ -274,7 +283,7 @@ describe('sparseNote', () => {
 
   it('says the hill needs more when one session is all there is', () => {
     expect(sparseNote(1, 1, '6M')).toEqual({
-      text: 'One session so far. The hill needs a few to draw.',
+      text: 'One session so far. The hill needs a few to climb.',
       widen: false,
     });
     expect(sparseNote(1, 1, 'all')?.widen).toBe(false);
@@ -282,29 +291,66 @@ describe('sparseNote', () => {
 });
 
 describe('pointText', () => {
-  it('writes the figure, the date and the set behind it', () => {
+  it('writes the figure and the set behind it', () => {
     const points = e1rmSets(sessions, squat);
-    expect(pointText(points[1], sessions, squat, today)).toEqual({
-      value: `${formatE1rm(points[1].e1rm)} kg`,
-      detail: '12 Aug · 140 × 5 @ 8.5',
+    expect(pointText(points[1], mapOf(sessions), squat)).toEqual({
+      value: formatE1rm(points[1].e1rm),
       set: '140 × 5 @ 8.5',
-      kind: 'Estimate',
+      single: false,
     });
   });
 
-  it('gives a single as the weight lifted, to the plate', () => {
+  it('gives a single its estimate too, and says it is one', () => {
     const heavy = [day('2026-10-03', [[squat, [{ amount: 182.5, reps: 1, rpe: 9 }]]])];
-    expect(pointText(e1rmSets(heavy, squat)[0], heavy, squat, today)).toEqual({
-      value: '182.5 kg',
-      detail: '3 Oct · 182.5 × 1 @ 9',
+    expect(pointText(e1rmSets(heavy, squat)[0], mapOf(heavy), squat)).toEqual({
+      value: formatE1rm(e1rmSeries(heavy, squat)[0].e1rm),
       set: '182.5 × 1 @ 9',
-      kind: 'Single',
+      single: true,
     });
   });
 
-  it('keeps the date when the set is gone', () => {
+  it('has no set when it is gone', () => {
     const [p] = e1rmSets(sessions, squat);
-    expect(pointText(p, [], squat, today)).toMatchObject({ detail: '6 Apr', set: null });
+    expect(pointText(p, new Map(), squat)).toMatchObject({ set: null, value: null });
+  });
+});
+
+describe('the figures under the hill', () => {
+  const byHand: ManualRecord = {
+    source: 'manual',
+    exercise_id: 'low_bar_squat',
+    reps: 1,
+    weight_kg: 155,
+    date: '2026-03-12',
+    rpe: null,
+    context: null,
+  };
+  const factsOf = (list: Session[], manual: ManualRecord[]) =>
+    liftFacts(
+      e1rmSeries(list, squat),
+      recordBook(list, library, manual),
+      mapOf(list),
+      squat,
+      today,
+    );
+
+  it('names the best set, the heaviest single and the sets a week', () => {
+    expect(factsOf(sessions, [byHand])).toEqual({
+      best: { text: '150 × 3 @ 8', date: '2 Oct', sessionId: '2026-10-02' },
+      single: { text: '155', date: '12 Mar', sessionId: null, manual: true },
+      weekly: '0.5',
+    });
+  });
+
+  it('opens the session of a single lifted in one, and has none before any', () => {
+    const single = day('2026-10-03', [[squat, [{ amount: 160, reps: 1, rpe: 9 }]]]);
+    expect(factsOf([...sessions, single], [byHand]).single).toMatchObject({
+      text: '160',
+      sessionId: '2026-10-03',
+      manual: false,
+    });
+    expect(factsOf(sessions, []).single).toBeNull();
+    expect(factsOf([], []).best).toBeNull();
   });
 });
 
@@ -345,8 +391,8 @@ describe('a day of the hill', () => {
   });
 
   it('reads the best and its set, then the single, then the date', () => {
-    const text = dayText(days[0], sets, week, squat, today);
-    expect(text.best).toBe(`e1RM ${formatE1rm(points[0].e1rm)}`);
+    const text = dayText(days[0], sets, mapOf(week), squat, today);
+    expect(text.best).toBe(formatE1rm(points[0].e1rm));
     expect(['150 × 3 @ 8', '165 × 1 @ 9']).toContain(text.from);
     expect(text.single).toBe('Singles 165 @ 9, 160 @ 8');
     expect(text.date).toBe('3 Oct');
@@ -365,11 +411,11 @@ describe('a day of the hill', () => {
       ]),
     ];
     const [d] = strengthDays(e1rmSeries(one, squat), e1rmSets(one, squat));
-    expect(dayText(d, e1rmSets(one, squat), one, squat, today)).toMatchObject({
+    expect(dayText(d, e1rmSets(one, squat), mapOf(one), squat, today)).toMatchObject({
       single: 'Single 165 @ 9',
       spoken: expect.stringContaining('single 165 @ 9, 2 sets'),
     });
-    expect(dayText(days[1], sets, week, squat, today)).toMatchObject({
+    expect(dayText(days[1], sets, mapOf(week), squat, today)).toMatchObject({
       single: null,
       from: '140 × 5 @ 8',
       date: '4 Oct',
@@ -377,11 +423,11 @@ describe('a day of the hill', () => {
   });
 
   it('names the year of an old day, and drops the source when the set is gone', () => {
-    const text = dayText(days[0], sets, [], squat, '2027-01-02');
+    const text = dayText(days[0], sets, new Map(), squat, '2027-01-02');
     expect(text.date).toBe('3 Oct 2026');
     expect(text.from).toBeNull();
     expect(text.spoken).toBe(
-      '3 Oct 2026, e1RM ' + formatE1rm(points[0].e1rm) + ', singles 165, 160, 4 sets',
+      `3 Oct 2026, estimated max ${formatE1rm(points[0].e1rm)} kilograms, singles 165, 160, 4 sets`,
     );
   });
 });

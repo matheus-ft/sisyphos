@@ -1,33 +1,55 @@
 import { describe, expect, it } from 'vitest';
 import { cubicBezier, parseDuration } from '../src/ui/kit/motion';
-import { RIDGE_LENGTH, gloryStrokes, poseAt, ridgeAt } from '../src/ui/hill';
+import {
+  BOULDER_RADIUS,
+  DESCENT_STONE,
+  FRIEZE_RADIUS,
+  RIDGE_LENGTH,
+  descentAt,
+  gloryStrokes,
+  poseAt,
+  ridgeAt,
+} from '../src/ui/hill';
 
 /** Within a tenth of a unit of the design: a browser measures arc length a little differently. */
 const near = (actual: number, expected: number) =>
   expect(Math.abs(actual - expected)).toBeLessThan(0.15);
 
 describe('the stone on the hill', () => {
-  // The design's drawings, measured with getPointAtLength in the browser.
-  it('rests at the foot at p = 0, with room behind it for the figure', () => {
-    const pose = poseAt(0);
-    near(pose.x, 28.88);
-    near(pose.y, 56.21);
-    near(pose.angle, -8.6);
-    expect(pose.roll).toBeCloseTo(196.4, 0);
+  it('rests on the ridge, a radius above it', () => {
+    for (const p of [0, 0.3, 0.6, 1]) {
+      const pose = poseAt(p);
+      const nearest = Math.min(
+        ...Array.from({ length: 2000 }, (_, i) => {
+          const on = ridgeAt((i / 1999) * RIDGE_LENGTH);
+          return Math.hypot(on.x - pose.x, on.y - pose.y);
+        }),
+      );
+      near(nearest, BOULDER_RADIUS);
+    }
   });
 
-  it('sits where the design draws it at p = 0.6', () => {
-    const pose = poseAt(0.6);
-    near(pose.x, 120.25);
-    near(pose.y, 28.52);
-    near(pose.angle, -22.5);
-    expect(pose.roll).toBeCloseTo(995, -1);
+  it('leaves room behind it at the foot for the figure, whatever its size', () => {
+    for (const r of [BOULDER_RADIUS, FRIEZE_RADIUS]) expect(poseAt(0, r).x).toBeGreaterThan(3 * r);
+  });
+
+  it('is pushed along the ground between his feet and the stone', () => {
+    // Uphill from the first, gently; steepest where the hill is; level again at the top.
+    expect(poseAt(0).angle).toBeLessThan(0);
+    expect(poseAt(0).angle).toBeGreaterThan(-12);
+    expect(poseAt(0.6).angle).toBeLessThan(-20);
+    expect(poseAt(1).angle).toBeGreaterThan(-9);
+  });
+
+  it('rolls without slipping, always onward', () => {
+    const rolls = [0, 0.25, 0.5, 0.75, 1].map((p) => poseAt(p).roll);
+    expect([...rolls].sort((a, b) => a - b)).toEqual(rolls);
   });
 
   it('reaches the summit at p = 1', () => {
     const pose = poseAt(1);
-    near(pose.x, 185.73);
-    near(pose.y, 14.01);
+    near(pose.x, 185.65);
+    near(pose.y, 12.01);
   });
 
   it('stays on the hill for progress outside 0 to 1', () => {
@@ -43,14 +65,14 @@ describe('the stone on the hill', () => {
     expect(RIDGE_LENGTH).toBeLessThan(200);
   });
 
-  it('draws the glory strokes from r + 3 to r + 6.5 at the five angles', () => {
-    expect(gloryStrokes()).toEqual([
-      'M-8.66,-5 L-11.69,-6.75',
-      'M-4.69,-8.83 L-6.34,-11.92',
-      'M0,-10 L0,-13.5',
-      'M4.69,-8.83 L6.34,-11.92',
-      'M8.66,-5 L11.69,-6.75',
-    ]);
+  it('draws the glory strokes clear of the stone, on the side away from him', () => {
+    const ends = gloryStrokes(10).map((d) => d.match(/-?[\d.]+/g)!.map(Number));
+    expect(ends).toHaveLength(5);
+    for (const [x0, y0, x1, y1] of ends) {
+      expect(Math.hypot(x0, y0)).toBeCloseTo(13.5, 1);
+      expect(Math.hypot(x1, y1)).toBeCloseTo(17.5, 1);
+      expect(x0).toBeGreaterThan(0);
+    }
   });
 });
 
@@ -76,5 +98,31 @@ describe('motion from the tokens', () => {
       expect(y).toBeGreaterThanOrEqual(last - 1e-9);
       last = y;
     }
+  });
+});
+
+describe('the walk down in a rest', () => {
+  it('starts at the top of the hill and ends beside the stone, never past it', () => {
+    const start = descentAt(0);
+    const end = descentAt(1);
+    expect(start.y).toBeLessThan(end.y);
+    expect(end.x).toBeLessThan(DESCENT_STONE.x - DESCENT_STONE.r);
+    expect(end.x).toBeGreaterThan(DESCENT_STONE.x - DESCENT_STONE.r * 3);
+  });
+
+  it('only ever goes down, and stays put outside the rest', () => {
+    const ys = [0, 0.25, 0.5, 0.75, 1].map((p) => descentAt(p).y);
+    expect([...ys].sort((a, b) => a - b)).toEqual(ys);
+    expect(descentAt(-1)).toEqual(descentAt(0));
+    expect(descentAt(7)).toEqual(descentAt(1));
+    expect(descentAt(Number.NaN)).toEqual(descentAt(0));
+  });
+
+  it('is steepest in the middle, and never uphill', () => {
+    const [top, middle, foot] = [0, 0.55, 1].map((p) => descentAt(p).angle);
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(middle).toBeGreaterThan(top);
+    expect(middle).toBeGreaterThan(foot);
+    expect(foot).toBeGreaterThan(0);
   });
 });

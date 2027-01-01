@@ -6,98 +6,110 @@
     areaPath,
     CHART,
     dateScale,
-    monotonePath,
+    dotsPath,
     monthMarks,
     nearestDay,
+    recordSpots,
+    ridgeOf,
     stepDay,
     strataPaths,
     toChartX,
-    tooltipLeft,
     valueScale,
   } from '../chart';
-  import { BOULDER_RADIUS, STONE_INCISIONS, STONE_PATH } from '../hill';
+  import { STONE_INCISIONS, STONE_PATH } from '../hill';
 
   /**
-   * One lift's best e1RM per day as the hill the boulder climbs: the line, the
-   * ground beneath it incised with strata and the stone resting on the latest.
-   * Behind the line, every working set as a faint dot; over it, each
-   * single solid at the weight lifted, and a gilded mark on a record day. A finger or pointer
-   * draws a crosshair that snaps to a day, never to one of its sets, and the arrow keys step
-   * from day to day. The day picked lights its best and its single and dims the rest.
-   * The geometry is `ui/chart.ts`; this only paints it.
+   * One lift's best estimated max per day as the hill the boulder climbs: clay
+   * ground incised with strata, every working set a faint dot in it, a ring for
+   * each single, a laurel dot for each record, and the stone on the last day. A
+   * tap picks the nearest day, a finger drawn along the hill or a mouse over it
+   * goes day by day, and so do the arrow keys; what is picked is read out by the owner. The
+   * geometry is `ui/chart.ts`; this only paints it.
    */
   interface Props {
-    /** The best of each day: the line, and what the stone rests on. */
-    points: E1rmPoint[];
-    /** Every working set in view, oldest first; at least one per day of `points`. */
-    sets: SetE1rmPoint[];
+    /** The best of each day, oldest first, at least one: the line. */
+    points: readonly E1rmPoint[];
+    /** Every working set in view, oldest first. */
+    sets: readonly SetE1rmPoint[];
     /** The days, in step with `points`, each with the sets that fall on it. */
-    days: StrengthDay[];
-    /** What the tooltip says of each day, in step with `days`. */
-    texts: DayText[];
+    days: readonly StrengthDay[];
+    /** The day picked, an index into `days`; null for none. */
+    pick: number | null;
+    /** A day in words, asked for only when it is read out. */
+    describe: (day: number) => DayText;
     /** The chart in a sentence, for a screen reader. */
     label: string;
     /** Where the plot ends on the right: today, so a gap since the last session shows. */
     to: IsoDate;
   }
-  let { points, sets, days, texts, label, to }: Props = $props();
+  let { points, sets, days, pick = $bindable(), describe, label, to }: Props = $props();
 
-  // With one day there is nothing to run between: it stands in the middle.
-  const span = $derived<{ from: IsoDate; to: IsoDate }>(
-    points.length < 2
-      ? { from: points[0].date, to: points[0].date }
-      : { from: points[0].date, to: to > points.at(-1)!.date ? to : points.at(-1)!.date },
-  );
+  const STONE = 9;
+
+  const from = $derived(points[0].date);
+  const end = $derived(to > points.at(-1)!.date ? to : points.at(-1)!.date);
+  const alone = $derived(points.length < 2);
   const scale = $derived(valueScale([...points, ...sets].map((p) => p.e1rm)));
-  const xOf = $derived(dateScale(span.from, span.to));
+  // One day alone has nothing to run from: the stone stands on level ground.
+  const xOf = $derived(alone ? () => CHART.width / 2 : dateScale(from, end));
   const xy = $derived(points.map((p) => ({ x: xOf(p.date), y: scale.y(p.e1rm) })));
+  const ground = $derived(
+    alone
+      ? [
+          { x: CHART.left, y: xy[0].y },
+          { x: CHART.right, y: xy[0].y },
+        ]
+      : ridgeOf(xy),
+  );
+  const area = $derived(areaPath(ground));
+  const strata = $derived(strataPaths(ground));
+  const months = $derived(alone ? [] : monthMarks(from, end, 6));
+  const stone = $derived(xy.at(-1)!);
   const setXy = $derived(sets.map((p) => ({ x: xOf(p.date), y: scale.y(p.e1rm) })));
-  const line = $derived(monotonePath(xy));
-  const area = $derived(areaPath(xy));
-  const strata = $derived(strataPaths(xy));
-  const months = $derived(points.length < 2 ? [] : monthMarks(span.from, span.to));
-  const latest = $derived(xy.at(-1)!);
-  // Every set is drawn, always: faint dots behind the line. The singles are marked again,
-  // solid, over it, at the weight actually lifted; the records are gilded on the line.
-  const scatter = $derived(setXy.map((p, i) => ({ ...p, key: sets[i].set_id })));
-  const singles = $derived(
-    sets.flatMap((p, i) => (p.kind === 'single' ? [{ ...setXy[i], key: p.set_id, index: i }] : [])),
-  );
-  const records = $derived(
-    points.flatMap((p, i) => (p.record ? [{ ...xy[i], key: p.set_id }] : [])),
-  );
+  const dots = $derived(dotsPath(setXy.filter((_, i) => sets[i].kind !== 'single')));
+  const singles = $derived(setXy.filter((_, i) => sets[i].kind === 'single'));
+  const records = $derived(recordSpots(xy, (i) => points[i].record, alone ? xy : ground));
 
-  // The day picked, an index into `days`; null for none, and the chart looks as it always has.
-  let pick = $state<number | null>(null);
+  const at = $derived(pick !== null && pick < days.length ? pick : null);
+  const own = $derived(at === null ? '' : dotsPath(days[at].sets.map((i) => setXy[i])));
+
   let box = $state<HTMLDivElement | null>(null);
-  let boxWidth = $state(0);
-  let tipWidth = $state(150);
+  let start: { x: number; y: number } | null = null;
+  /** A finger went along the hill, so the click its release makes picks nothing anew. */
+  let drawn = false;
+  let mouse = false;
 
-  const at = $derived(pick === null || pick >= days.length ? null : pick);
-  const tipLeftPx = $derived(
-    at === null ? 0 : tooltipLeft((xy[at].x / CHART.width) * boxWidth, tipWidth, boxWidth),
-  );
-  // The readout wraps rather than cover the crosshair: it may be as wide as the room beside it.
-  const tipMax = $derived(
-    at === null
-      ? 0
-      : Math.max(
-          (xy[at].x / CHART.width) * boxWidth,
-          boxWidth - (xy[at].x / CHART.width) * boxWidth,
-        ) - 14,
-  );
-  // Which dots are the day's own, which are its other sets, and which belong to other days.
-  const ownSets = $derived(new Set(at === null ? [] : days[at].sets));
-  const ownSingles = $derived(new Set(at === null ? [] : days[at].singles));
-
-  function aim(event: PointerEvent): void {
-    if (!box) return;
+  function dayAt(event: MouseEvent): number | null {
+    if (!box) return null;
     const rect = box.getBoundingClientRect();
     const day = nearestDay(
       xy.map((p) => p.x),
-      toChartX(event.clientX, rect.left, box.clientWidth),
+      toChartX(event.clientX, rect.left, rect.width),
     );
-    pick = day < 0 ? null : day;
+    return day < 0 ? null : day;
+  }
+
+  function down(event: PointerEvent): void {
+    start = { x: event.clientX, y: event.clientY };
+    drawn = false;
+    mouse = event.pointerType === 'mouse';
+  }
+
+  /** A mouse reads the hill by passing over it; a finger only once it goes sideways, since one on its way down the page picks nothing. */
+  function move(event: PointerEvent): void {
+    if (event.pointerType === 'mouse') return void (pick = dayAt(event));
+    if (!start) return;
+    if (!drawn && Math.abs(event.clientX - start.x) < 8) return;
+    if (!drawn) box?.setPointerCapture(event.pointerId);
+    drawn = true;
+    pick = dayAt(event);
+  }
+
+  function click(event: MouseEvent): void {
+    if (drawn) return void (drawn = false);
+    const day = dayAt(event);
+    // Under a mouse the day is picked already, and a click is no way to lose it.
+    pick = day === at && !mouse ? null : day;
   }
 
   function key(event: KeyboardEvent): void {
@@ -115,7 +127,6 @@
 <div
   class="chart"
   bind:this={box}
-  bind:clientWidth={boxWidth}
   role="slider"
   tabindex="0"
   aria-label={label}
@@ -123,16 +134,13 @@
   aria-valuemin={1}
   aria-valuemax={days.length}
   aria-valuenow={(at ?? days.length - 1) + 1}
-  aria-valuetext={texts[at ?? days.length - 1].spoken}
-  onpointerdown={aim}
-  onpointermove={(e) => {
-    if (e.pointerType === 'mouse' || e.buttons) aim(e);
-  }}
-  onpointerleave={(e) => {
-    if (e.pointerType === 'mouse') pick = null;
-  }}
+  aria-valuetext={describe(at ?? days.length - 1).spoken}
+  onpointerdown={down}
+  onpointermove={move}
+  onpointerup={() => (start = null)}
+  onpointercancel={() => (start = null)}
+  onclick={click}
   onkeydown={key}
-  onblur={() => (pick = null)}
 >
   <svg viewBox="0 0 {CHART.width} {CHART.height}" aria-hidden="true">
     <defs>
@@ -140,269 +148,137 @@
     </defs>
 
     {#each scale.ticks as tick (tick)}
-      <line class="grid" x1={CHART.left} x2={CHART.right} y1={scale.y(tick)} y2={scale.y(tick)} />
-      <text class="tick" x={CHART.labelX} y={scale.y(tick) + 4}>{tick}</text>
+      <line class="grid" x1="0" x2={CHART.width} y1={scale.y(tick)} y2={scale.y(tick)} />
+      <text class="tick" x={CHART.labelX} y={scale.y(tick) - 5}>{tick}</text>
     {/each}
 
-    {#if points.length > 1}
-      <path class="area" d={area} />
-      <g clip-path="url(#{id}-ground)">
-        {#each strata as d, i (i)}<path class="stratum" {d} />{/each}
-      </g>
-    {/if}
+    <path class="area" d={area} />
+    <g clip-path="url(#{id}-ground)">
+      {#each strata as d, i (i)}<path class="stratum" class:dotted={i > 0} {d} />{/each}
+    </g>
+    <path class="dots" class:many={sets.length > 300} d={dots} />
 
-    {#each scatter as d, i (d.key)}
-      <circle
-        class="scatter"
-        class:day={ownSets.has(i)}
-        class:away={at !== null && !ownSets.has(i)}
+    {#each singles as d, i (i)}<circle class="single" cx={d.x} cy={d.y} r="3" />{/each}
+    {#each records as d, i (i)}<circle
+        class="record"
         cx={d.x}
         cy={d.y}
-        r="3"
-      />
-    {/each}
+        r={d.onRidge ? 4.5 : 3}
+      />{/each}
 
-    {#if points.length > 1}
-      <path class="line" d={line} />
-    {/if}
-
-    {#each months as m (m.x)}
-      <text class="month" x={m.x} y={CHART.monthY}>{m.year ? `${m.label} ${m.year}` : m.label}</text
-      >
-    {/each}
-
-    {#each records as d (d.key)}
-      <circle class="record" cx={d.x} cy={d.y} r="4.5" />
-    {/each}
-
-    {#each singles as d (d.key)}
-      <circle class="single" cx={d.x} cy={d.y} r="3.5" />
-      {#if ownSingles.has(d.index)}
-        <circle class="ring" cx={d.x} cy={d.y} r="7" />
-      {/if}
-    {/each}
-
-    <!-- The stone rests on the latest point, not in it. -->
-    <g
-      class="stone"
-      transform="translate({latest.x} {latest.y - BOULDER_RADIUS * 0.95}) scale({BOULDER_RADIUS})"
-    >
-      <path class="boulder" d={STONE_PATH} />
-      {#each STONE_INCISIONS as d (d)}<path class="inc" {d} />{/each}
+    <!-- The stone rests on the last day, not in it. -->
+    <g transform="translate({stone.x} {stone.y - STONE * 0.95}) scale({STONE})">
+      <path class="stone" d={STONE_PATH} />
+      {#each STONE_INCISIONS as d (d)}<path class="crack" {d} />{/each}
     </g>
 
+    {#each months as m (m.x)}
+      <text class="month" x={m.x} y={CHART.monthY}>{m.year ?? m.label}</text>
+    {/each}
+
     {#if at !== null}
-      <line class="cross" x1={xy[at].x} x2={xy[at].x} y1={CHART.top - 6} y2={CHART.bottom} />
-      <circle class="ring" cx={xy[at].x} cy={xy[at].y} r="7" />
+      <line class="over" x1={xy[at].x} x2={xy[at].x} y1="0" y2={xy[at].y} />
+      <line class="under" x1={xy[at].x} x2={xy[at].x} y1={xy[at].y} y2={CHART.bottom} />
+      <path class="own" d={own} />
+      <circle class="picked" cx={xy[at].x} cy={xy[at].y} r="6" />
     {/if}
   </svg>
-
-  {#if at !== null}
-    <div
-      class="tip"
-      style:left="{tipLeftPx}px"
-      style:max-width="{tipMax}px"
-      bind:clientWidth={tipWidth}
-      aria-hidden="true"
-    >
-      <strong class="figure-num"
-        >{texts[at].best}{#if texts[at].from}<span class="from">from {texts[at].from}</span
-          >{/if}</strong
-      >
-      {#if texts[at].single}<span class="single-text figure-num">{texts[at].single}</span>{/if}
-      <span class="meta">{texts[at].date}</span>
-    </div>
-  {/if}
 </div>
-
-<ul class="legend" aria-hidden="true">
-  <li><i class="key line"></i>best e1RM</li>
-  <li><i class="key sets"></i>sets (e1RM)</li>
-  <li><i class="key single"></i>single</li>
-</ul>
 
 <style>
   .chart {
-    position: relative;
     touch-action: pan-y;
-    user-select: none;
-    -webkit-user-select: none;
+    cursor: pointer;
+  }
+  .chart:focus-visible {
+    outline-offset: -3px;
   }
 
   svg {
     display: block;
     width: 100%;
     height: auto;
-    overflow: visible;
-    border-radius: var(--radius-sm);
+    overflow: hidden;
   }
 
   .grid {
     stroke: var(--chart-grid);
-    stroke-width: var(--hairline);
+    stroke-width: 1;
   }
-
+  .tick,
+  .month {
+    fill: var(--ink-2);
+    font: var(--fw-text) 12px var(--font-text);
+    font-variant-numeric: tabular-nums;
+  }
   .tick {
-    fill: var(--muted);
-    font: var(--fw-num) 12px var(--font-num);
     text-anchor: end;
   }
-
   .month {
-    fill: var(--muted);
-    font: var(--fw-strong) 10px var(--font-display);
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
     text-anchor: middle;
   }
 
   .area {
     fill: var(--chart-area);
   }
-
   .stratum {
     fill: none;
     stroke: var(--chart-strata);
     stroke-width: 1;
+    stroke-dasharray: 5 4;
+  }
+  .dotted {
+    stroke-dasharray: 1.5 4;
   }
 
-  .line {
+  .dots,
+  .own {
     fill: none;
-    stroke: var(--chart-line);
-    stroke-width: 2;
-    stroke-linejoin: round;
+    stroke: var(--chart-strata);
+    stroke-width: 4.5;
     stroke-linecap: round;
   }
-
-  /* Every set, as a whisper of a dot: many together show where the work was done. */
-  .scatter {
-    fill: var(--chart-line);
-    opacity: 0.14;
+  .dots {
+    opacity: 0.24;
   }
-
-  /* The picked day: its other sets stay, dimmer, as the day's volume; other days fade further. */
-  .scatter.day {
-    opacity: 0.11;
+  .dots.many {
+    stroke-width: 2.5;
   }
-
-  .scatter.away {
-    opacity: 0.05;
+  .single {
+    fill: var(--chart-area);
+    stroke: var(--chart-strata);
+    stroke-width: 1.8;
   }
-
   .record {
     fill: var(--laurel-fill);
-    stroke: var(--surface);
-    stroke-width: 2;
+    stroke: var(--chart-strata);
+    stroke-width: 1.8;
   }
 
-  /* A single is a weight lifted, so it is solid and dark enough to read over the scatter. */
-  .single {
-    fill: var(--figure);
-    stroke: var(--surface);
-    stroke-width: 1.5;
-  }
-
-  .boulder {
-    fill: var(--figure);
-    stroke: var(--figure);
-    stroke-width: 0.12;
+  .stone {
+    fill: var(--chart-area);
+    stroke: var(--chart-strata);
+    stroke-width: 0.16;
     stroke-linejoin: round;
   }
-
-  .inc {
+  .crack {
     fill: none;
-    stroke: var(--surface);
-    stroke-width: 0.1;
+    stroke: var(--chart-strata);
+    stroke-width: 0.12;
     stroke-linecap: round;
   }
 
-  .cross {
-    stroke: var(--ink-2);
-    stroke-width: 1;
-  }
-
-  /* A halo round the day's best on the line, and its single: over a record's gilding or the stone's foot. */
-  .ring {
-    fill: none;
+  .over {
     stroke: var(--chart-line);
+    stroke-width: 1.5;
+  }
+  .under {
+    stroke: var(--chart-strata);
+    stroke-width: 1.5;
+  }
+  .picked {
+    fill: var(--chart-line);
+    stroke: var(--chart-strata);
     stroke-width: 2;
-  }
-
-  .tip {
-    position: absolute;
-    top: 4px;
-    display: grid;
-    gap: 1px;
-    padding: 6px 12px 7px;
-    border-radius: var(--radius-sm);
-    background: var(--raised);
-    box-shadow: var(--shadow-2);
-    pointer-events: none;
-  }
-
-  .tip strong {
-    font-size: 1.125rem;
-  }
-
-  .tip .from,
-  .tip .single-text {
-    font-size: 0.8125rem;
-  }
-
-  .tip .meta,
-  .tip .single-text {
-    white-space: nowrap;
-  }
-
-  /* The set the best came from, on its own line under it. */
-  .tip .from {
-    display: block;
-    white-space: nowrap;
-    font-weight: var(--fw-text);
-    color: var(--ink-2);
-  }
-
-  .tip .meta {
-    font-size: 0.8125rem;
-  }
-
-  .legend {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--space-3);
-    margin: var(--space-1) var(--space-2) 0;
-    padding: 0;
-    list-style: none;
-    font: italic 0.8125rem / 1 var(--font-text);
-    color: var(--muted);
-  }
-
-  .legend li {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .key {
-    box-sizing: border-box;
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-  }
-
-  .key.line {
-    width: 14px;
-    height: 2px;
-    border-radius: 1px;
-    background: var(--chart-line);
-  }
-
-  .key.sets {
-    background: var(--chart-line);
-    opacity: 0.25;
-  }
-
-  .key.single {
-    background: var(--figure);
   }
 </style>

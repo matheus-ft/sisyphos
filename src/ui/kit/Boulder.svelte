@@ -1,14 +1,13 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { Tween } from 'svelte/motion';
+  import { PUSHING, STANDING, SUMMIT_HILL, SUMMIT_STONE } from '../art/figures';
   import {
     BOULDER_RADIUS,
+    FRIEZE_RADIUS,
     HILL_PATH,
-    PUSHER_HEAD,
-    PUSHER_PATH,
+    HILL_TOP,
     RIDGE_LINE,
-    STANDING_HEAD,
-    STANDING_PATH,
     STONE_INCISIONS,
     STONE_PATH,
     SUMMIT_PATH,
@@ -19,16 +18,15 @@
 
   /**
    * The hill and the boulder: a session's progress as the stone Sisyphos
-   * pushes up, one notch per set. One drawing at four sizes:
+   * pushes up, one notch per set. One drawing at three sizes:
    *
-   * - `header`: the session header's relief, up to 200 wide;
-   * - `frieze`: the same, the full width of the Train screen;
-   * - `empty`: the same at 132 wide, over an empty state;
+   * - `header`: the strip over a session, as wide as its box;
+   * - `frieze`: the same with a bigger stone, the full width of Train's card;
    * - `hero`: the finish screen's scene, edge to edge, the stone at the summit.
    *
    * A change of `progress` rolls the stone there over --dur-roll. When
    * `arrived` turns true (or a hero mounts) the stone rolls the rest of the
-   * way, Sisyphos stands, the stone settles and five strokes of glory draw in.
+   * way, Sisyphos stands, the stone settles and the strokes of glory draw in.
    * Under prefers-reduced-motion it shows the final state at once.
    */
   interface Props {
@@ -36,7 +34,7 @@
     progress?: number;
     /** At the top: standing pose, settle, glory. A hero is always arrived. */
     arrived?: boolean;
-    size?: 'header' | 'frieze' | 'empty' | 'hero';
+    size?: 'header' | 'frieze' | 'hero';
     /**
      * The accessible name; by default "Boulder N percent of the way up the
      * hill". Null makes the drawing decoration, for when words beside it say
@@ -56,7 +54,8 @@
     void tween.set(target, { duration: durationOf('--dur-roll') });
   });
 
-  const pose = $derived(poseAt(tween.current));
+  const r = $derived(size === 'frieze' ? FRIEZE_RADIUS : BOULDER_RADIUS);
+  const pose = $derived(poseAt(tween.current, r));
   /** Standing once the stone is at the top: the pushing pose would push it over. */
   const standing = $derived((arrived || hero) && tween.current >= 0.999);
   const name = $derived(
@@ -64,8 +63,6 @@
       ? `Boulder ${Math.round(target * 100)} percent of the way up the hill`
       : label,
   );
-  const glory = gloryStrokes();
-  const r = BOULDER_RADIUS;
   /**
    * The strata are the ridge moved down, so at the foot they run below the
    * hill; the drawing overflows its box for the glory strokes, so they are
@@ -82,47 +79,37 @@
   </g>
 {/snippet}
 
+<!-- Drawn over the stone, with a line of ground round him so his hands show on it. -->
+{#snippet man(d: string, radius: number)}
+  <path class="man" {d} transform="scale({radius / 100})" />
+{/snippet}
+
+{#snippet glory(radius: number)}
+  {#each gloryStrokes(radius) as d, i (d)}
+    <path class="glory draw" style:--i={i} pathLength="1" {d} />
+  {/each}
+{/snippet}
+
 {#if hero}
+  {@const s = SUMMIT_STONE}
   <svg
     class="scene"
-    viewBox="0 0 375 236"
+    viewBox="150 190 720 450"
     role={name ? 'img' : undefined}
     aria-label={name ?? undefined}
     aria-hidden={name ? undefined : 'true'}
   >
-    <path
-      class="hill-fill"
-      d="M0,236 V196 C44,190 96,166 146,134 C190,106 214,80 240,74 L304,74 C330,88 346,124 375,144 V236 Z"
-    />
-    <path
-      class="hill-inc"
-      d="M0,206 C46,200 100,176 152,143 C196,115 220,90 244,84 L302,84 C324,96 340,130 375,152"
-    />
-    <path
-      class="hill-inc dash"
-      d="M0,216 C48,210 104,187 158,153 C200,126 224,100 248,94 L300,94 C320,106 336,138 375,160"
-    />
-    <path
-      class="hill-inc dot"
-      d="M0,226 C50,220 108,198 164,163 C206,137 228,110 252,104 L298,104 C316,116 330,146 375,168"
-    />
-    <path
-      class="pusher"
-      style:stroke-width="3.6"
-      d="M236,38 L236,57 M236,44 L228,57 M236,44 L252,49 M236,57 L231,73 M236,57 L242,73"
-    />
-    <circle class="pusher-head" cx="236" cy="31" r="5.2" />
-    <g class="arrive settle">
-      <g transform="translate(277 50)">{@render stone(24)}</g>
+    <path class="hill-fill" d={SUMMIT_HILL} />
+    <g transform="translate({s.x} {s.y})">
+      <g class="arrive settle">{@render stone(s.r)}</g>
+      {@render man(STANDING, s.r)}
+      {@render glory(s.r)}
     </g>
-    {#each ['M258,18 L254,10', 'M277,14 L277,5', 'M296,18 L300,10', 'M312,30 L320,25', 'M242,30 L234,25'] as d, i (d)}
-      <path class="glory draw" style:--i={i} pathLength="1" {d} />
-    {/each}
   </svg>
 {:else}
   <svg
-    class="hill {size}"
-    viewBox="0 0 200 72"
+    class="hill"
+    viewBox="0 {HILL_TOP} 200 {72 - HILL_TOP}"
     role={name ? 'img' : undefined}
     aria-label={name ?? undefined}
     aria-hidden={name ? undefined : 'true'}
@@ -135,19 +122,15 @@
       <path class="hill-inc dot" d={RIDGE_LINE} transform="translate(0 21)" />
     </g>
     {#if !standing}<path class="summit" d={SUMMIT_PATH} />{/if}
-    <g transform="translate({pose.x} {pose.y}) rotate({standing ? 0 : pose.angle})">
-      {#if standing}
-        <path class="pusher" d={STANDING_PATH} />
-        <circle class="pusher-head" {...STANDING_HEAD} />
-      {:else}
-        <path class="pusher" d={PUSHER_PATH} />
-        <circle class="pusher-head" {...PUSHER_HEAD} />
-      {/if}
+    <g transform="translate({pose.x} {pose.y})">
       <g class="arrive" class:settle={standing}>
-        <g transform="rotate({pose.roll})">{@render stone(r)}</g>
+        <g transform="rotate({standing ? 0 : pose.angle + pose.roll})">{@render stone(r)}</g>
       </g>
       {#if standing}
-        {#each glory as d, i (d)}<path class="glory draw" style:--i={i} pathLength="1" {d} />{/each}
+        {@render man(STANDING, r)}
+        {@render glory(r)}
+      {:else}
+        <g transform="rotate({pose.angle})">{@render man(PUSHING, r)}</g>
       {/if}
     </g>
   </svg>
@@ -156,32 +139,20 @@
 <style>
   svg {
     display: block;
+    width: 100%;
     height: auto;
     overflow: visible;
   }
 
-  .header {
-    width: 100%;
-    max-width: 200px;
-  }
-
-  .frieze,
-  .scene {
-    width: 100%;
-  }
-
-  .empty {
-    width: 132px;
-  }
-
   .hill-fill {
-    fill: var(--figure);
+    fill: var(--paint-hill, var(--figure));
+    fill-rule: evenodd;
   }
 
-  /* Lines incised through the glaze, down to the ground beneath. */
+  /* Lines incised through the figure, down to what it is painted on. */
   .hill-inc {
     fill: none;
-    stroke: var(--ground);
+    stroke: var(--on-figure);
     stroke-width: 1;
     stroke-linecap: round;
     vector-effect: non-scaling-stroke;
@@ -196,30 +167,34 @@
   }
 
   .boulder {
-    fill: var(--figure);
-    stroke: var(--figure);
-    stroke-width: 0.06;
-    stroke-linejoin: round;
+    fill: var(--paint-stone, var(--figure));
+    stroke: var(--on-figure);
+    stroke-width: 0.12;
+    paint-order: stroke;
   }
 
   .boulder-inc {
     fill: none;
-    stroke: var(--ground);
+    stroke: var(--on-figure);
     stroke-width: 1.1;
     stroke-linecap: round;
+    stroke-linejoin: round;
     vector-effect: non-scaling-stroke;
   }
-
-  .pusher {
-    fill: none;
-    stroke: var(--figure);
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
+  .scene .boulder-inc {
+    stroke-width: 1.8;
   }
 
-  .pusher-head {
-    fill: var(--figure);
+  .man {
+    fill: var(--paint-man, var(--figure));
+    fill-rule: evenodd;
+    stroke: var(--on-figure);
+    stroke-width: 10;
+    stroke-linejoin: round;
+    paint-order: stroke;
+  }
+  .scene .man {
+    stroke-width: 6;
   }
 
   .summit {

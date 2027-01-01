@@ -80,14 +80,22 @@ interface SeedTemplate {
 /** What a test reads back from the log: only the fields it asks about. */
 interface StoredSession {
   date: string;
+  notes: string | null;
   ended_at: string | null;
+  started_at: string | null;
+  label: { name: string | null; week: number | null; day: number | null };
   exercises: { performed: { state: string }[] }[];
 }
 interface StoredTemplate {
-  label: { name: string | null; week: number | null };
+  name: string;
+  label: { name: string | null; week: number | null; day: number | null };
   exercises: {
     exercise_id: string;
-    prescribed: { reps: [number | null, number | null] | null }[];
+    prescribed: {
+      reps: [number | null, number | null] | null;
+      rpe: [number | null, number | null] | null;
+      load: SeedPrescribed['load'];
+    }[];
   }[];
 }
 
@@ -102,12 +110,14 @@ interface SisyphosApp {
       putRow(kind: string, row: Record<string, unknown>): Promise<void>;
       getSession(id: string): Promise<StoredSession | null>;
       getTemplates(): Promise<StoredTemplate[]>;
+      listSessions(from: string, to: string): Promise<StoredSession[]>;
     };
     store: { settings(): Promise<Record<string, unknown>> };
   } | null;
   sessions: { started_at: string | null }[];
   templates: unknown[];
   load(): Promise<void>;
+  setPrefs(patch: Record<string, unknown>): void;
   create(from: unknown, options: { planned: boolean }): Promise<void>;
   go(route: { name: 'train' }): void;
 }
@@ -128,7 +138,7 @@ export async function openSeeded(page: Page, options: { bare?: boolean } = {}): 
   if (options.bare) return;
   await seed(page);
   await planToday(page);
-  await page.getByRole('button', { name: 'Start', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Start session' }).waitFor();
 }
 
 /** Ten weeks of history, a template, weigh-ins and reference maxes. Skips a page that has sessions. */
@@ -442,6 +452,72 @@ export async function seed(page: Page): Promise<string> {
   });
 }
 
+/**
+ * One week of a program, "Peaking", block 1: three days, by weekday. Squat 3×5
+ * at 100 kg @7, and bench, 4×5 by feel @7, on Monday; deadlift 3×3 at 75% on
+ * Wednesday; bench 5×3 @7 and paused squats on Friday.
+ */
+export async function seedProgram(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const app = window.__sisyphos!;
+    const log = app.storage!.log;
+    type Load = SeedPrescribed['load'];
+    const feel: Load = { kind: 'weight', weight: { mode: 'rpe_driven' } };
+    const kg = (n: number): Load => ({
+      kind: 'weight',
+      weight: { mode: 'absolute', kg: [n, n] },
+    });
+    const pct = (n: number): Load => ({
+      kind: 'weight',
+      weight: { mode: 'pct_1rm', pct: [n, n], lift: 'deadlift' },
+    });
+    const ex = (exercise_id: string, sets: number, reps: number, rpe: number, load: Load) => ({
+      exercise_id,
+      rest_s: 180,
+      prescribed: Array.from({ length: sets }, () => ({
+        reps: [reps, reps] as [number, number],
+        rpe: [rpe, rpe] as [number, number],
+        load,
+        is_warmup: false,
+        notes: null,
+      })),
+    });
+    const days = [
+      {
+        name: 'W1 heavy squat',
+        weekday: 'monday',
+        exercises: [ex('low_bar_squat', 3, 5, 7, kg(100)), ex('bench', 4, 5, 7, feel)],
+      },
+      {
+        name: 'W1 deadlift',
+        weekday: 'wednesday',
+        exercises: [
+          ex('conventional_deadlift', 3, 3, 7, pct(0.75)),
+          ex('barbell_row', 3, 10, 8, feel),
+        ],
+      },
+      {
+        name: 'W1 bench',
+        weekday: 'friday',
+        exercises: [ex('bench', 5, 3, 7, feel), ex('paused_squat', 3, 4, 6.5, feel)],
+      },
+    ];
+    const now = new Date().toISOString();
+    for (const [i, day] of days.entries()) {
+      await log.putTemplate({
+        id: await log.newTemplateId(day.name),
+        name: day.name,
+        intention: 'Leave a rep in hand.',
+        label: { name: 'Peaking', block: 1, week: 1, day: i + 1, weekday: day.weekday },
+        exercises: day.exercises,
+        created_at: now,
+        updated_at: now,
+      });
+    }
+    await app.load();
+  });
+}
+
 /** Plans today's session from the template, through the app's own action, and shows Train. */
 export async function planToday(page: Page): Promise<string> {
   return page.evaluate(async () => {
@@ -465,6 +541,13 @@ export function savedSettings(page: Page): Promise<Record<string, unknown>> {
 /** The session as written to the log, or null. See `savedSettings` for why a test asks. */
 export function savedSession(page: Page, id: string): Promise<StoredSession | null> {
   return page.evaluate((id) => window.__sisyphos!.storage!.log.getSession(id), id);
+}
+
+/** Every session as written to the log, oldest first. */
+export function savedSessions(page: Page): Promise<StoredSession[]> {
+  return page.evaluate(() =>
+    window.__sisyphos!.storage!.log.listSessions('0000-01-01', '9999-12-31'),
+  );
 }
 
 /** Every template as written to the log. */

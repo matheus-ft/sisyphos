@@ -175,6 +175,33 @@ describe('startStorage', () => {
     storage.dispose();
   });
 
+  it('says when a sync brought data to this device, which can then be read', async () => {
+    const remote = new MemoryRemote();
+    const store = Object.assign(new MemoryStore(), { close: () => {} });
+    const onDataChanged = vi.fn();
+    const storage = await startStorage({
+      target: fakeWindow() as unknown as Window,
+      openStore: async (): Promise<ClosableStore> => store,
+      makeRemote: () => remote,
+      shipped: [],
+      onDataChanged,
+    });
+    await storage.connect({ owner: 'me', repo: 'log', token: 'github_pat_x' });
+    await storage.scheduler.trigger('manual');
+    onDataChanged.mockClear();
+
+    const path = 'lifter/bodyweight.csv';
+    const content = 'date,weight_kg,source\n2026-09-27,82,manual\n';
+    remote.externalCommit([{ path, content }]);
+    await storage.scheduler.trigger('manual');
+    expect(onDataChanged).toHaveBeenCalledTimes(1);
+    expect(await storage.log.getRows('bodyweight')).toHaveLength(1);
+
+    await storage.scheduler.trigger('manual');
+    expect(onDataChanged).toHaveBeenCalledTimes(1);
+    storage.dispose();
+  });
+
   it('reports a refused setup, and does not sync', async () => {
     const { storage, remote } = await start(new MemoryRemote({ private: false }));
     const result = await storage.connect({ owner: 'me', repo: 'log', token: 'github_pat_x' });

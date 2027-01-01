@@ -4,7 +4,6 @@ import {
   bellAt,
   bellStep,
   clockText,
-  figureParts,
   restFace,
   type BellState,
 } from '../src/ui/restview';
@@ -22,14 +21,12 @@ describe('clockText', () => {
 });
 
 describe('restFace', () => {
-  it('counts down to the target and fills the band', () => {
+  it('counts down to the target and says how much has passed', () => {
     const face = restFace(T0, 180, T0 + 107_000);
     expect(face).toMatchObject({
       over: false,
-      label: 'Rest',
       clock: '1:13',
       plus: false,
-      of: 'of 3:00',
       long: false,
     });
     expect(face.fraction).toBeCloseTo(107 / 180);
@@ -39,24 +36,13 @@ describe('restFace', () => {
   it('turns over at zero and counts up with a plus', () => {
     expect(restFace(T0, 180, T0 + 180_000)).toMatchObject({
       over: true,
-      label: 'Rest over',
       clock: '0:00',
       plus: true,
       fraction: 1,
     });
     const face = restFace(T0, 180, T0 + 192_500);
-    expect(face).toMatchObject({ clock: '0:12', plus: true, of: 'of 3:00' });
+    expect(face).toMatchObject({ clock: '0:12', plus: true });
     expect(face.spoken).toBe('12 seconds over');
-  });
-
-  it('counts up with no band and no target when none is set', () => {
-    expect(restFace(T0, null, T0 + 65_900)).toMatchObject({
-      over: false,
-      clock: '1:05',
-      of: null,
-      fraction: null,
-      plus: false,
-    });
   });
 
   it('steps the clock down a size from five characters', () => {
@@ -122,18 +108,5 @@ describe('bellAt', () => {
 
   it('stays silent for a rest picked up again past its zero', () => {
     expect(poll(zero + 20_000, zero + 40_000).rings).toBe(0);
-  });
-});
-
-describe('figureParts', () => {
-  it('sets the × and @ apart', () => {
-    expect(figureParts('92.5 × 5 @ 8')).toEqual([
-      { text: '92.5 ', muted: false },
-      { text: '×', muted: true },
-      { text: ' 5 ', muted: false },
-      { text: '@', muted: true },
-      { text: ' 8', muted: false },
-    ]);
-    expect(figureParts('60')).toEqual([{ text: '60', muted: false }]);
   });
 });

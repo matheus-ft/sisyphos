@@ -783,6 +783,7 @@ class SyncStore implements LocalStore {
   ) {}
 
   content = (path: string) => this.disk.content(path);
+  files = (paths: readonly string[]) => this.disk.files(paths);
   paths = () => this.disk.paths();
   entry = (path: string) => this.disk.entry(path);
   entries = () => this.disk.entries();

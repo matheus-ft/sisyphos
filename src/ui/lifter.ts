@@ -1,3 +1,4 @@
+import { addDays } from '../metrics/dates';
 import { bestRecentE1rm } from '../metrics/e1rm';
 import { holdsRecords } from '../metrics/records';
 import type {
@@ -10,7 +11,7 @@ import type {
   PersonalRecord,
   Session,
 } from '../model';
-import { dayAndMonth } from './format';
+import { dayAndMonth, longDate } from './format';
 import { parseNumber } from './session';
 import { oneRmInForce } from './suggest';
 
@@ -53,10 +54,24 @@ export function validDate(text: string, today: IsoDate): IsoDate | null {
   return text <= today ? text : null;
 }
 
+/** Why a form cannot be saved, and the field to say it beside. */
+export interface Problem {
+  field: string;
+  text: string;
+}
+
+const FUTURE = 'Pick a date that is not in the future.';
+
 /** "12 March", with the year once it is not this one: a max set long ago says when. */
 export function whenText(date: IsoDate, today: IsoDate): string {
   const year = date.slice(0, 4);
   return year === today.slice(0, 4) ? dayAndMonth(date) : `${dayAndMonth(date)} ${year}`;
+}
+
+/** "Saturday 12 March", with the year as `whenText` has it: weigh-ins are habits of a weekday. */
+export function dayText(date: IsoDate, today: IsoDate): string {
+  const year = date.slice(0, 4);
+  return year === today.slice(0, 4) ? longDate(date) : `${longDate(date)} ${year}`;
 }
 
 // --- bodyweight ---------------------------------------------------------------------
@@ -96,18 +111,63 @@ export function bodyweightAt(
   };
 }
 
+/** "83.4 kg", for the index. */
 export function bodyweightSummary(entries: readonly BodyweightEntry[]): string {
   const latest = weighIns(entries)[0];
-  if (!latest) return 'No weigh-ins yet';
-  return `${kgText(latest.entry.weight_kg)} kg on ${dayAndMonth(latest.entry.date)}`;
+  return latest ? `${kgText(latest.entry.weight_kg)} kg` : 'None yet';
+}
+
+/** "Weighed 29 December", under it: an old figure should not pass for this week's. Empty with none. */
+export function weighedText(entries: readonly BodyweightEntry[], today: IsoDate): string {
+  const latest = weighIns(entries)[0];
+  if (!latest) return '';
+  return `Weighed ${latest.entry.date === today ? 'today' : whenText(latest.entry.date, today)}`;
+}
+
+/** How far back the trend looks: long enough that one salty dinner is not a trend. */
+const TREND_DAYS = 28;
+
+/**
+ * Where bodyweight is going, in words: "Down 0.6 kg since 3 December", from the
+ * weigh-in four weeks before the latest, or the first ever when there is none
+ * that old. Null with a single weigh-in.
+ */
+export function bodyweightTrend(
+  entries: readonly BodyweightEntry[],
+  today: IsoDate,
+): string | null {
+  const rows = weighIns(entries).map((r) => r.entry);
+  if (rows.length < 2) return null;
+  const from = addDays(rows[0].date, -TREND_DAYS);
+  const then = rows.find((e) => e.date <= from) ?? rows[rows.length - 1];
+  const change = Math.round((rows[0].weight_kg - then.weight_kg) * 100) / 100;
+  const since = `since ${whenText(then.date, today)}`;
+  if (change === 0) return `No change ${since}`;
+  return `${change > 0 ? 'Up' : 'Down'} ${kgText(Math.abs(change))} kg ${since}`;
+}
+
+/** Fewer weigh-ins than this make no line worth drawing. */
+const CHART_MIN = 3;
+/** The chart shows this many days up to the latest weigh-in, about six months. */
+const CHART_DAYS = 183;
+
+/** What the chart draws, oldest first: the last six months, or everything if that is too little. */
+export function chartWeighIns(entries: readonly BodyweightEntry[]): BodyweightEntry[] {
+  const all = [...entries].sort((a, b) => a.date.localeCompare(b.date));
+  if (all.length < CHART_MIN) return [];
+  const from = addDays(all[all.length - 1].date, -CHART_DAYS);
+  const recent = all.filter((e) => e.date >= from);
+  return recent.length < CHART_MIN ? all : recent;
 }
 
 /** Why a weigh-in cannot be added, or null. */
-export function weighInProblem(date: string, kg: string, today: IsoDate): string | null {
-  if (!validDate(date, today)) return 'Pick a date that is not in the future.';
+export function weighInProblem(date: string, kg: string, today: IsoDate): Problem | null {
   if (parseKg(kg, BODYWEIGHT_RANGE) === null)
-    return `Enter the weight in kilograms, between ${BODYWEIGHT_RANGE.min} and ${BODYWEIGHT_RANGE.max}.`;
-  return null;
+    return {
+      field: 'kg',
+      text: `Enter the weight in kilograms, between ${BODYWEIGHT_RANGE.min} and ${BODYWEIGHT_RANGE.max}.`,
+    };
+  return validDate(date, today) ? null : { field: 'date', text: FUTURE };
 }
 
 // --- reference maxes ----------------------------------------------------------------
@@ -118,14 +178,15 @@ export interface MaxView {
   inForce: OneRmEntry | null;
   /** Every entry for the lift, newest first, the one in force included. */
   history: OneRmEntry[];
-  /** The best recent e1RM, offered to pre-fill a new entry; never saved by itself. */
+  /** The best recent e1RM in whole kilograms, as a max is quoted; null when not trained lately. */
+  estimate: { kg: number; date: IsoDate } | null;
+  /** The estimate, offered to pre-fill a new entry unless it is the max in force; never saved by itself. */
   suggestion: { kg: number; date: IsoDate } | null;
 }
 
 /**
  * Each competition lift's reference max in force `today`, its history, and the
- * best recent e1RM beside it. The suggestion is whole kilograms, as a max is
- * quoted, and is withheld when it is the max already in force.
+ * best recent e1RM beside it.
  */
 export function maxViews(
   oneRms: readonly OneRmEntry[],
@@ -139,34 +200,36 @@ export function maxViews(
   return LIFTS.map((lift) => {
     const inForce = oneRmInForce(entries, lift, today);
     const best = bestRecentE1rm(sessions, library, lift, today, { bodyweightAt: weightAt });
-    const kg = best ? Math.round(best.e1rm) : null;
+    const estimate = best && { kg: Math.round(best.e1rm), date: best.date };
     return {
       lift,
       inForce,
       history: entries.filter((e) => e.lift === lift).sort((a, b) => b.date.localeCompare(a.date)),
-      suggestion: best && kg !== null && kg !== inForce?.weight_kg ? { kg, date: best.date } : null,
+      estimate,
+      suggestion: estimate?.kg === inForce?.weight_kg ? null : estimate,
     };
   });
 }
 
-/** "squat 150 · bench 100 · deadlift 180", the lifts that have a max. */
+/** "Squat 150, bench 100, deadlift 180"; a dash for one not set. Empty before the first. */
 export function maxesSummary(oneRms: readonly OneRmEntry[], today: IsoDate): string {
-  const parts = LIFTS.flatMap((lift) => {
-    const e = oneRmInForce([...oneRms], lift, today);
-    return e ? [`${lift} ${kgText(e.weight_kg)}`] : [];
-  });
-  return parts.length ? parts.join(' · ') : 'None set yet';
+  const maxes = LIFTS.map((lift) => oneRmInForce([...oneRms], lift, today));
+  if (maxes.every((e) => e === null)) return '';
+  const [squat, bench, deadlift] = maxes.map((e) => (e ? kgText(e.weight_kg) : '–'));
+  return `Squat ${squat}, bench ${bench}, deadlift ${deadlift}`;
 }
 
 /** Why a reference max cannot be added, or null. */
-export function maxProblem(date: string, kg: string, today: IsoDate): string | null {
-  if (!validDate(date, today)) return 'Pick a date that is not in the future.';
+export function maxProblem(date: string, kg: string, today: IsoDate): Problem | null {
   if (parseKg(kg, MAX_RANGE) === null)
-    return `Enter the max in kilograms, between ${MAX_RANGE.min} and ${MAX_RANGE.max}.`;
-  return null;
+    return {
+      field: 'kg',
+      text: `Enter the max in kilograms, between ${MAX_RANGE.min} and ${MAX_RANGE.max}.`,
+    };
+  return validDate(date, today) ? null : { field: 'date', text: FUTURE };
 }
 
-/** What the lift's card shows beside its reference max: a best, how much, when, on what. */
+/** What is shown beside a lift's reference max: a best, how much, when, on what. */
 export interface BestLine {
   kg: number;
   date: IsoDate;
@@ -174,6 +237,11 @@ export interface BestLine {
   exercise: string | null;
   /** For a meet's best, the meet, if named. */
   meet: string | null;
+}
+
+/** "Sumo" of "Sumo Deadlift", for where the lift is already named. */
+export function stanceText(exercise: string): string {
+  return exercise.replace(/ (squat|bench press|deadlift)$/i, '');
 }
 
 /**

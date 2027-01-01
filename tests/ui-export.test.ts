@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseCsv } from '../src/csv';
+import { csvLine, parseCsv } from '../src/csv';
 import {
   ATTEMPTS_COLUMNS,
   attemptsCsv,
@@ -327,5 +327,46 @@ describe('attempts.csv', () => {
 
   it('is only its header for meets with nothing taken', () => {
     expect(attemptsCsv([meetOf('2026-05-16-8mzt')])).toBe(`${ATTEMPTS_COLUMNS.join(',')}\n`);
+  });
+});
+
+describe('text a spreadsheet would run as a formula', () => {
+  const noted = (notes: string) => ({ ...sessionOf({ date: '2026-10-04', work: [] }), notes });
+  const read = (notes: string) => parseCsv(sessionsCsv([noted(notes)]))[0].notes;
+
+  it('gets an apostrophe in front, in every free-text column', () => {
+    for (const text of ['=1+1', '+5 kg', '-5 kg next time', '@coach', '\tindented', '\rreturn']) {
+      expect(read(text)).toBe(`'${text}`);
+    }
+    const s = noted('');
+    const labelled = { ...s, label: { ...s.label, name: '=cmd' } };
+    expect(parseCsv(sessionsCsv([labelled]))[0].program_name).toBe("'=cmd");
+    const meet = {
+      ...meetOf('2026-05-16-8mzt'),
+      name: '=a',
+      location: '+b',
+      federation: '-c',
+      weight_class: '@d',
+      equipment: '=e',
+      notes: '-f',
+    };
+    expect(parseCsv(meetsCsv([meet]))[0]).toMatchObject({
+      name: "'=a",
+      location: "'+b",
+      federation: "'-c",
+      weight_class: "'@d",
+      equipment: "'=e",
+      notes: "'-f",
+    });
+  });
+
+  it('leaves other text, and every number, as it is', () => {
+    expect(read('easy = good')).toBe('easy = good');
+    const s = sessionOf({ date: '2026-10-04', work: [[dips, [{ load: -20, reps: 8 }]]] });
+    expect(parseCsv(setsCsv([s]))[0].load_kg).toBe('-20');
+  });
+
+  it('never touches the log’s own tables', () => {
+    expect(csvLine(['=1+1', '-5'])).toBe('=1+1,-5');
   });
 });

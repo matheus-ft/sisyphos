@@ -91,6 +91,11 @@ export interface StartOptions {
   /** Where leaving the app and a returning connection are heard. */
   target: Window;
   onStatus?: (status: StatusSnapshot) => void;
+  /**
+   * A sync changed the records on this device, so what was read before is out
+   * of date. Once per sync, and not for syncs that only pushed or found nothing.
+   */
+  onDataChanged?: () => void;
   /** Conflicts a sync found or pulled, to announce. */
   onConflicts?: (conflicts: ConflictRecord[]) => void;
   /** Library conflicts a sync brought, announced the same way. */
@@ -135,6 +140,7 @@ export async function startStorage(options: StartOptions): Promise<AppStorage> {
     // Read afresh every time, so a new token or repo applies to the very next sync.
     remote: async () => remoteFromSettings(await store.settings(), makeRemote),
     onStatus: options.onStatus,
+    onDataChanged: options.onDataChanged,
     onConflicts: options.onConflicts,
     onLibraryConflicts: options.onLibraryConflicts,
   });

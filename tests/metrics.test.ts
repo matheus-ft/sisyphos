@@ -159,7 +159,7 @@ describe('intervals', () => {
   });
 
   it('formats the way a card reads', () => {
-    expect(formatInterval([6, 8])).toBe('6-8');
+    expect(formatInterval([6, 8])).toBe('6–8');
     expect(formatInterval([3, 3])).toBe('3');
     expect(formatInterval([5, null])).toBe('≥5');
     expect(formatInterval([null, null])).toBe('open');

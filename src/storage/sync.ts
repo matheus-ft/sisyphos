@@ -69,6 +69,12 @@ export interface SyncDeps {
   deviceId: string;
   now?: () => Date;
   random?: () => number;
+  /**
+   * Called after each round that wrote records to this device, whatever becomes
+   * of the sync afterwards: one that fails to push has still taken what it took,
+   * and only a sync that succeeds has a result to say so in.
+   */
+  onTaken?: () => void;
   /** Rounds lost to other devices before giving up with a retryable error. Default 5. */
   maxRounds?: number;
   /** Blob fetches in flight at once. Default 6. */
@@ -97,6 +103,7 @@ export async function runSync(deps: SyncDeps, mode: Mode): Promise<SyncResult> {
     deviceId: deps.deviceId,
     now: deps.now ?? (() => new Date()),
     random: deps.random ?? Math.random,
+    onTaken: deps.onTaken ?? (() => {}),
     maxRounds: deps.maxRounds ?? 5,
     concurrency: Math.max(1, deps.concurrency ?? 6),
   };
@@ -128,6 +135,7 @@ interface Context {
   deviceId: string;
   now: () => Date;
   random: () => number;
+  onTaken: () => void;
   maxRounds: number;
   concurrency: number;
 }
@@ -432,6 +440,7 @@ async function syncRound(
   );
   for (const path of plan.taken) found.taken.add(path);
   found.conflicts.push(...plan.conflicts);
+  if (plan.taken.length > 0 || plan.conflicts.length > 0) context.onTaken();
 
   if (plan.pushes.length === 0) return result(head, null, [], found, plan.unreadable);
 

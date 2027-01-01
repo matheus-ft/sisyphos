@@ -8,7 +8,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  { ignores: ['dist', '.claude'] },
+  { ignores: ['dist', 'test-results', '.claude'] },
   js.configs.recommended,
   tseslint.configs.recommended,
   svelte.configs.recommended,

@@ -12,6 +12,7 @@ import {
   historyOf,
   nameProblem,
   setExerciseNotes,
+  skipOpen,
   skipSet,
   start,
   editSet,
@@ -35,7 +36,9 @@ import {
   duplicateSet,
   moveSet,
   pasteEdit,
+  openCount,
   removeSet,
+  reopen,
   restSeconds,
   setDate,
   setRest,
@@ -372,6 +375,37 @@ describe('templates', () => {
     expect(targetsOf(e, e.performed[0])).toEqual({ amount: '140', reps: '5', rpe: '8' });
   });
 
+  it('keep what a session still asks for, until it is finished', () => {
+    const asked = (kg: number) => ({
+      reps: [3, 5] as [number, number],
+      rpe: [8, 8] as [number, number],
+      load: {
+        kind: 'weight' as const,
+        weight: { mode: 'absolute' as const, kg: [kg, kg] as [number, number] },
+      },
+      is_warmup: false,
+      notes: 'belt',
+    });
+    const blank = templateFrom(withSquat(), { id: 'plan-k3f9', name: 'Plan', at: new Date() });
+    const plan = fromTemplate(
+      started(),
+      { ...blank, exercises: [{ ...blank.exercises[0], prescribed: [asked(100), asked(90)] }] },
+      ids(),
+    );
+    const as = (s: Session) =>
+      templateFrom(s, { id: 'copy-k3f9', name: 'Copy', at: new Date() }).exercises;
+    expect(as(plan)[0].prescribed).toEqual([asked(100), asked(90)]);
+
+    // A weight put on a set stands over what was asked, as its row shows it.
+    const [e] = plan.exercises;
+    const set = e.performed[1].id;
+    const heavier = planSet(plan, e.id, set, { amount: 95, unit: 'kg' }, 'weight', 'kg');
+    expect(as(heavier)[0].prescribed).toEqual([asked(100), asked(95)]);
+
+    // Once it is finished, a set left open was not part of it.
+    expect(as({ ...plan, ended_at: '2026-10-04T19:30:00Z' })).toEqual([]);
+  });
+
   it('carry the program label and each target rest from session to template and back', () => {
     const label = { name: 'Off-season', block: 2, week: 3, day: 1, weekday: 'monday' };
     const logged = withSquat();
@@ -439,7 +473,7 @@ describe('the status line', () => {
 
   it('is calm during a session, when syncing waits on purpose', () => {
     expect(statusLine(snapshot({}), true)).toEqual({
-      text: 'Saved on this phone · syncs when you finish',
+      text: 'Saved on this phone, syncs when you finish',
       alarm: false,
     });
   });
@@ -456,7 +490,7 @@ describe('the status line', () => {
 
   it('counts conflicts, saying nothing was lost', () => {
     expect(statusLine(snapshot({ conflicts: 2 }), false).text).toBe(
-      'Synced · 2 conflicts kept, none lost',
+      'Synced, 2 conflicts kept, none lost',
     );
   });
 });
@@ -540,6 +574,27 @@ describe('a planned session', () => {
       reps: 5,
       rpe: null,
     });
+  });
+
+  it('plans a load with its reps open, and empties a figure already there', () => {
+    const s = addExercise(planned(), squat, ids());
+    const [e] = s.exercises;
+    const id = e.performed[0].id;
+    const at = (x: Session) => x.exercises[0].performed[0];
+    const heavy = planSet(s, e.id, id, { amount: 140, reps: null }, 'weight', 'kg');
+    expect(at(heavy)).toMatchObject({ state: 'pending', load: { value: 140 }, reps: null });
+    const none = planSet(heavy, e.id, id, { amount: null, reps: null }, 'weight', 'kg');
+    expect(at(none)).toMatchObject({ state: 'pending', load: null, reps: null });
+  });
+
+  it('puts a done set back to do without the RPE it was given', () => {
+    const s = addExercise(planned(), squat, ids());
+    const [e] = s.exercises;
+    const id = e.performed[0].id;
+    const lifted = editSet(s, e.id, id, { amount: 140, reps: 5, rpe: 8 }, 'weight', 'kg');
+    expect(lifted.exercises[0].performed[0].state).toBe('done');
+    const back = planSet(lifted, e.id, id, { reps: null, rpe: null }, 'weight', 'kg');
+    expect(back.exercises[0].performed[0]).toMatchObject({ state: 'pending', rpe: null });
   });
 
   it('keeps a planned warm-up and a planned hold pending too, though their numbers would finish them', () => {
@@ -633,5 +688,44 @@ describe('a new exercise', () => {
     expect(nameProblem('Squat, paused')).not.toBeNull();
     expect(nameProblem('#1 squat')).not.toBeNull();
     expect(nameProblem('  ')).not.toBeNull();
+  });
+});
+
+describe('finishing with sets still to do', () => {
+  const session = () => {
+    const newId = ids();
+    const s = addExercise(
+      newSession({ id: 'a', at: new Date(), tz: 'UTC', deviceId: 'p' }),
+      squat,
+      newId,
+    );
+    const [e] = s.exercises;
+    const done = editSet(
+      s,
+      e.id,
+      e.performed[0].id,
+      { amount: 100, reps: 5, rpe: 8 },
+      'weight',
+      'kg',
+    );
+    return addSet(addSet(done, e.id, newId), e.id, newId);
+  };
+
+  it('counts them, and skips them all without touching what was done', () => {
+    const s = session();
+    expect(openCount(s)).toBe(2);
+    const skipped = skipOpen(s);
+    expect(openCount(skipped)).toBe(0);
+    expect(skipped.exercises[0].performed.map((x) => x.state)).toEqual([
+      'done',
+      'skipped',
+      'skipped',
+    ]);
+    expect(skipped.exercises[0].performed[0]).toEqual(s.exercises[0].performed[0]);
+  });
+
+  it('goes on from where it was when finished too soon', () => {
+    const s = session();
+    expect(reopen(finish(s, new Date()))).toEqual(s);
   });
 });

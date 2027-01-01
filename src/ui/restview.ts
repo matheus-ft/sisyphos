@@ -15,16 +15,12 @@ export function clockText(seconds: number): string {
 
 export interface RestFace {
   over: boolean;
-  /** The caps label at the top left. */
-  label: 'Rest' | 'Rest over';
   /** The big clock, without the overtime plus, which is set apart. */
   clock: string;
   /** Count-up past the target: draw the "+" before the clock. */
   plus: boolean;
-  /** "of 3:00"; null with no target. */
-  of: string | null;
-  /** How much of the Greek key has filled, 0 to 1; null with no target (no band). */
-  fraction: number | null;
+  /** How much of the rest has passed, 0 to 1. */
+  fraction: number;
   /** The clock reads in words for a screen reader. */
   spoken: string;
   /** A clock of five characters or more ("10:00") steps down a size to fit. */
@@ -41,30 +37,14 @@ function spokenTime(seconds: number): string {
   return parts.filter(Boolean).join(' ');
 }
 
-/** The takeover at `now`; a null target counts up from the start. */
-export function restFace(startedAt: number, targetS: number | null, now: number): RestFace {
-  if (targetS === null) {
-    const elapsed = Math.max(0, Math.floor((now - startedAt) / 1000));
-    const clock = clockText(elapsed);
-    return {
-      over: false,
-      label: 'Rest',
-      clock,
-      plus: false,
-      of: null,
-      fraction: null,
-      spoken: spokenTime(elapsed),
-      long: clock.length >= 5,
-    };
-  }
+/** The takeover at `now`. */
+export function restFace(startedAt: number, targetS: number, now: number): RestFace {
   const c = restClock(startedAt, targetS, now);
   const clock = clockText(c.over ? c.overtimeS : c.remainingS);
   return {
     over: c.over,
-    label: c.over ? 'Rest over' : 'Rest',
     clock,
     plus: c.over,
-    of: `of ${clockText(targetS)}`,
     fraction: c.fraction,
     spoken: c.over ? `${spokenTime(c.overtimeS)} over` : `${spokenTime(c.remainingS)} left`,
     long: clock.length >= 5,
@@ -99,10 +79,8 @@ export function bellStep(
 export const BELL_WINDOW_MS = 1500;
 
 /**
- * The bell for a rest at `now`, as the session screen polls it. It rings from
- * the screen that holds the rest, not from the takeover: the lifter may have
- * closed the takeover or opened the next set's panel, and a rest picked up again
- * after a reload has no takeover up at all.
+ * The bell for a rest at `now`, as live.svelte.ts polls it: the takeover may be
+ * closed, and a rest picked up again after a reload never had one up.
  */
 export function bellAt(
   state: BellState,
@@ -114,12 +92,4 @@ export function bellAt(
   const face = { over: restClock(rest.startedAt, rest.targetS, now).over };
   const overtimeMs = now - (rest.startedAt + rest.targetS * 1000);
   return bellStep(state, face, overtimeMs, visible, chime);
-}
-
-/** "92.5 × 5 @ 8" as parts, so the × and @ can be set muted. */
-export function figureParts(figures: string): { text: string; muted: boolean }[] {
-  return figures
-    .split(/([×@])/)
-    .filter((t) => t !== '')
-    .map((text) => ({ text, muted: text === '×' || text === '@' }));
 }

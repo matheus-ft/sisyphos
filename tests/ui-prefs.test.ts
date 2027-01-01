@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { MemoryStore } from '../src/storage/store/memory';
 import {
   DEFAULT_PREFS,
+  LOOKS,
+  parseLook,
   parsePlate,
   parseTheme,
   PLATE_CHOICES,
@@ -19,6 +21,7 @@ describe('device preferences', () => {
       chime: false,
       muscleCounting: 'fractional',
       theme: 'system',
+      look: 'vase',
       pinnedFolder: null,
     });
     expect(readPrefs(null)).toEqual(DEFAULT_PREFS);
@@ -43,6 +46,18 @@ describe('device preferences', () => {
     for (const junk of ['Dark', 'auto', '', null, undefined, 1, {}]) {
       expect(parseTheme(junk)).toBe('system');
       expect(readPrefs({ theme: junk as unknown as string }).theme).toBe('system');
+    }
+  });
+
+  it('reads the look, and takes anything unknown as the vase', () => {
+    expect(DEFAULT_PREFS.look).toBe('vase');
+    for (const look of LOOKS) {
+      expect(parseLook(look)).toBe(look);
+      expect(readPrefs({ look }).look).toBe(look);
+    }
+    for (const junk of ['Fresco', 'marble', '', null, undefined, 1, {}]) {
+      expect(parseLook(junk)).toBe('vase');
+      expect(readPrefs({ look: junk as unknown as string }).look).toBe('vase');
     }
   });
 

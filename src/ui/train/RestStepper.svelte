@@ -1,6 +1,5 @@
 <script lang="ts">
   import type { Exercise } from '../../model';
-  import Button from '../kit/Button.svelte';
   import Icon from '../kit/Icon.svelte';
   import { formatClock, restShown, stepTemplateRest } from '../template';
   import { restTargetS } from '../rest';
@@ -17,83 +16,50 @@
   }
   let { exercise, value, onchange }: Props = $props();
 
-  const uid = $props.id();
-  const own = $derived(value !== null);
-  const label = $derived(restShown(exercise, value));
   const standard = $derived(formatClock(restTargetS(exercise?.tier ?? 'acc', null)));
 </script>
 
-<div class="rest">
-  <span class="name caps" id="{uid}-rest">Rest</span>
-  <div class="stepper" role="group" aria-labelledby="{uid}-rest">
-    <button
-      class="icon-btn"
-      aria-label="Rest 15 seconds shorter"
-      onclick={() => onchange(stepTemplateRest(exercise, value, -1))}
-      ><Icon name="minus" size="sm" /></button
-    >
-    <output class="value" aria-live="polite">
-      {#if own}
-        <span class="figure-num">{label}</span>
-      {:else}
-        <span class="meta">default <span class="figure-num">{standard}</span></span>
-      {/if}
-    </output>
-    <button
-      class="icon-btn"
-      aria-label="Rest 15 seconds longer"
-      onclick={() => onchange(stepTemplateRest(exercise, value, 1))}
-      ><Icon name="plus" size="sm" /></button
-    >
-  </div>
-  {#if own}
-    <Button
-      variant="link"
-      class="reset"
-      aria-label="Use the default rest"
-      onclick={() => onchange(null)}>Default</Button
-    >
-  {/if}
+<div class="card stepper" role="group" aria-label="Target rest">
+  <button
+    class="icon-btn"
+    aria-label="Rest 15 seconds shorter"
+    onclick={() => onchange(stepTemplateRest(exercise, value, -1))}
+    ><Icon name="minus" stroke={2.4} /></button
+  >
+  <output class="figure-num" aria-live="polite">{restShown(exercise, value)}</output>
+  <button
+    class="icon-btn"
+    aria-label="Rest 15 seconds longer"
+    onclick={() => onchange(stepTemplateRest(exercise, value, 1))}
+    ><Icon name="plus" stroke={2.4} /></button
+  >
 </div>
+{#if value === null}
+  <p class="group-foot">The usual rest for this exercise, until you change it.</p>
+{:else}
+  <button class="reset" onclick={() => onchange(null)}>Use the usual {standard}</button>
+{/if}
 
 <style>
-  .rest {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-1) 0;
-  }
-
-  .name {
-    color: var(--ink-2);
-    flex: none;
-  }
-
   .stepper {
     display: flex;
     align-items: center;
-    margin-left: auto;
+    justify-content: space-between;
   }
-
-  .rest :global(.reset) {
-    white-space: nowrap;
-  }
-
   .stepper .icon-btn {
-    border: var(--hairline) solid var(--line-strong);
-    border-radius: var(--radius-sm);
+    width: 56px;
+    height: 56px;
+    background: var(--fill);
+    color: var(--accent);
   }
-
-  .value {
-    min-width: 6em;
-    text-align: center;
+  output {
+    font-size: var(--fs-stat);
   }
-
-  .value .figure-num {
-    font-size: var(--fs-row);
+  .reset {
+    margin: 0 var(--gutter-text);
+    color: var(--accent);
   }
-
-  .meta .figure-num {
-    font-size: var(--fs-body);
+  .group-foot {
+    min-height: 36px;
   }
 </style>

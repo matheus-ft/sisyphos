@@ -264,6 +264,63 @@ export function storeContract(name: string, make: StoreFactory, upgrade: Upgrade
       }
     });
 
+    it('reads many files at once exactly as it reads each alone', async () => {
+      const store = await make({});
+      const path = (n: number) => `sessions/2026/2026-09-${10 + n}-aaaa.json`;
+      const all = Array.from({ length: 12 }, (_, n) => path(n));
+      await store.exclusive((s) =>
+        s.apply([
+          ...all.map((p, n) => ({ op: 'content' as const, path: p, text: `${n}\n` })),
+          // Changed since its base, and deleted here with its base left.
+          { op: 'base', path: path(3), sha: 'b3' },
+          { op: 'base', path: path(4), sha: 'b4' },
+          { op: 'content', path: path(4), text: null },
+        ]),
+      );
+      const single = async (paths: string[]) => {
+        const files = [];
+        for (const p of [...new Set(paths)].sort()) {
+          const text = await store.content(p);
+          if (text !== null) files.push({ path: p, sha: blobSha(text), text });
+        }
+        return files;
+      };
+      // Every file, a few of them far apart, one, one asked for twice in no
+      // order, some it does not hold, and none.
+      for (const asked of [
+        all,
+        [path(0), path(11)],
+        [path(7)],
+        [path(9), path(2), path(9)],
+        ['Z.json', path(1), path(4), 'zzz.json'],
+        ['Z.json'],
+        [],
+      ]) {
+        expect(await store.files(asked), asked.join()).toEqual(await single(asked));
+      }
+      expect(await store.files(all)).toHaveLength(11);
+    });
+
+    it('gives each file read in bulk the sha of its own text while writes land', async () => {
+      const store = await make({});
+      const paths = ['a.json', 'b.json', 'c.json'];
+      const write = (n: number) =>
+        store.exclusive((s) =>
+          s.apply(paths.map((path) => ({ op: 'content', path, text: `${path} ${n}\n` }))),
+        );
+      await write(0);
+      const writes = (async () => {
+        for (let n = 1; n <= 20; n++) await write(n);
+      })();
+      for (let i = 0; i < 20; i++) {
+        const files = await store.files(paths);
+        expect(files.map((f) => f.sha)).toEqual(files.map((f) => blobSha(f.text)));
+        // One apply is one moment: never one file from before it and one from after.
+        expect(new Set(files.map((f) => f.text.split(' ')[1])).size).toBe(1);
+      }
+      await writes;
+    });
+
     it('keeps sync meta and the in-flight commit', async () => {
       const store = await make({});
       expect(await store.meta()).toEqual({ last_synced_head: null, last_synced_tree: null });

@@ -1,65 +1,46 @@
 <script lang="ts">
-  import type {
-    Exercise,
-    ExerciseInstance,
-    Id,
-    LoadUnit,
-    PerformedSet,
-    Session,
-  } from '../../model';
+  import type { Exercise, ExerciseInstance, Id, PerformedSet, Session } from '../../model';
   import { app } from '../app.svelte';
-  import { clipboard } from '../clipboard.svelte';
   import { entryContext, rowTargets } from '../entry';
-  import Button from '../kit/Button.svelte';
   import Icon from '../kit/Icon.svelte';
   import Laurel from '../kit/Laurel.svelte';
-  import Notes from '../kit/Notes.svelte';
   import { longpress } from '../kit/longpress';
-  import Sheet from '../kit/Sheet.svelte';
-  import { confirmDialog, showToast } from '../overlays.svelte';
+  import type { Drag } from '../kit/reorder';
+  import Notes from '../kit/Notes.svelte';
+  import { openMenu } from '../overlays.svelte';
   import {
     addSet,
     amountOf,
-    copyOf,
-    duplicateSet,
-    editSet,
     formatSeconds,
-    formatSet,
     measureOf,
     moveExercise,
-    moveSet,
     needsBodyweight,
-    parseNumber,
-    parseRpe,
-    parseSeconds,
-    pasteEdit,
-    planSet,
     removeExercise,
     removeSet,
-    type SetEdit,
     setExerciseNotes,
     skipSet,
     unitOf,
   } from '../session';
   import {
     doneSummary,
-    lastSummary,
     recordNote,
     targetRpeText,
+    lastSummary,
     upcomingLine,
     warmupsText,
     type CardMode,
   } from './cards';
-  import { applySuggestion, sessionsBefore, suggestionShows } from './flow';
+  import type { Desk } from './desk.svelte';
+  import type { Draft } from './desk';
   import { setLabel } from './panel';
-  import { addWarmups, warmupPlan } from './warmups';
+  import SetRow from './SetRow.svelte';
+  import { addWarmups, warmupPlan, type WarmupPlan } from './warmups';
 
   /**
-   * One exercise of a session, in the state the lifter's place in the session
-   * gives it: done (a summary with a seal), current (expanded, holding the set
-   * being entered) or upcoming (one line). A tap opens a collapsed one. Its
-   * sets are rows typed into as in v0, each with an end button that opens the
-   * entry panel.
+   * One exercise of a session. Where the lifter is, it stands open with its
+   * sets; done, it folds to what was lifted; still to come, to what is asked. A
+   * tap on the name opens a folded one. Sets are picked here and entered in the
+   * composer (Composer.svelte); every other act is in the menus.
    */
   interface Props {
     session: Session;
@@ -69,26 +50,27 @@
     mode: CardMode;
     /** The last other session's visit to this exercise. */
     last: ExerciseInstance | null;
-    /** The unit the lifter picked for this exercise in this session, which its empty rows take. */
-    chosenUnit: LoadUnit | null;
-    /** The set being entered in the whole session, drawn inverted; at most one. */
-    active: Id | null;
-    /** The sets that were records when lifted: the laurel and the gilded wash. */
+    /** The sessions before this one, for suggestions. */
+    earlier: Session[];
+    desk: Desk;
+    /** The set in the composer, wherever in the session it is, and its figures as they stand. */
+    entering: { setId: Id; draft: Draft } | null;
+    /** The sets that were records when lifted. */
     records: ReadonlySet<Id>;
-    /** The lifter hid this exercise's suggested warm-ups for the session. */
-    warmupsHidden: boolean;
-    /** A finished session not unlocked for editing: everything shows, nothing changes. */
+    /** A finished session not being edited: everything shows, nothing changes. */
     locked: boolean;
-    onchange: (next: Session) => void;
-    /** A note saved, which a locked session allows. */
-    onnote: (next: Session) => void;
-    onhidewarmups: () => void;
-    /** Opens the exercise's history. */
+    /** Saves a change that is its own confirmation: a set added, a note. */
+    onsave: (next: Session) => void;
+    /** Saves a change, says what it was and offers to take it back. */
+    onact: (next: Session, message: string) => void;
+    onselect: (set: PerformedSet) => void;
+    /** A set carried `by` places among this exercise's. */
+    onmoveset: (set: PerformedSet, by: number) => void;
+    /** The finger holding this card's head has moved: takes the card up. */
+    onlift: (held: HTMLElement, y: number) => Drag | null;
+    onsetmenu: (set: PerformedSet, anchor: HTMLElement) => void;
     onhistory: (exercise: Exercise) => void;
-    /** Opens the entry panel on a set. */
-    onentry: (set: PerformedSet) => void;
-    /** A unit picked on one of the rows: the owner keeps it for the exercise's rows to come. */
-    onunit: (unit: LoadUnit) => void;
+    onbodyweight: () => void;
   }
   let {
     session,
@@ -96,44 +78,43 @@
     exercise,
     mode,
     last,
-    chosenUnit,
-    active,
+    earlier,
+    desk,
+    entering,
     records,
-    warmupsHidden,
     locked,
-    onchange,
-    onnote,
-    onhidewarmups,
+    onsave,
+    onact,
+    onselect,
+    onmoveset,
+    onlift,
+    onsetmenu,
     onhistory,
-    onentry,
-    onunit,
+    onbodyweight,
   }: Props = $props();
 
-  const timed = $derived(exercise ? measureOf(exercise) === 'time' : false);
-  const measure = $derived(timed ? 'time' : 'weight');
-  const missingBodyweight = $derived(exercise ? needsBodyweight(session, exercise) : false);
-  const UNITS: LoadUnit[] = ['kg', 'lb', 'pins'];
-  const position = $derived(session.exercises.findIndex((e) => e.id === instance.id));
+  const measure = $derived(exercise ? measureOf(exercise) : 'weight');
+  const timed = $derived(measure === 'time');
   const name = $derived(exercise?.name ?? instance.exercise_id);
+  const position = $derived(session.exercises.findIndex((e) => e.id === instance.id));
+  const newId = () => crypto.randomUUID();
 
-  /** A card the lifter opened by tapping; the current one is always open. */
-  let tapped = $state(false);
-  const expanded = $derived(mode === 'current' || tapped);
-  // A card that changes place (it became current, then done) starts again from its own default.
+  /** A card the lifter opened, or folded, by hand; it starts again when its place changes. */
+  let tapped = $state<boolean | null>(null);
+  const place = $derived(mode);
   $effect(() => {
-    void mode;
-    tapped = false;
+    void place;
+    tapped = null;
   });
+  const open = $derived(
+    tapped ?? (mode === 'current' || (locked && session.exercises.length <= 6)),
+  );
 
-  /** The set whose menu is open, from a tap on its number or a long press on its row. */
-  let setMenu = $state<Id | null>(null);
-  const menuSet = $derived(instance.performed.find((s) => s.id === setMenu) ?? null);
   let noting = $state(false);
-  let menu = $state(false);
+  const noteId = $derived(`note-${instance.id}`);
 
-  // --- what the sets are offered ---------------------------------------------------
+  // --- what the sets are offered ------------------------------------------------------
 
-  const earlier = $derived(sessionsBefore(app.sessions, session.date));
   const contexts = $derived(
     new Map(
       instance.performed
@@ -148,7 +129,7 @@
             sessions: earlier,
             oneRms: app.oneRms,
             prefs: app.prefs,
-            chosen: chosenUnit,
+            chosen: desk.unit(instance.exercise_id),
           }),
         ]),
     ),
@@ -157,968 +138,453 @@
     instance.performed.find((s) => !s.is_warmup && s.state === 'pending') ?? null,
   );
   const lead = $derived(firstWorking ? (contexts.get(firstWorking.id) ?? null) : null);
-  const suggestion = $derived(mode === 'current' && lead ? lead.suggestion : null);
-  const chip = $derived(!locked && suggestionShows(instance, suggestion) ? suggestion : null);
-  const plan = $derived(
-    mode === 'current' && lead && !warmupsHidden && !locked
+  const warmups = $derived(
+    open && lead && !locked && !desk.hidesWarmups(instance.id)
       ? warmupPlan({ instance, exercise, ctx: lead })
       : null,
   );
 
-  const summary = $derived(doneSummary(instance, exercise, records));
+  function warmUp(plan: WarmupPlan, rungs: WarmupPlan['rungs']): void {
+    onact(
+      addWarmups(session, instance.id, plan, rungs, newId),
+      rungs.length === 1 ? 'Warm-up added' : `${rungs.length} warm-ups added`,
+    );
+  }
+
   const lastText = $derived(lastSummary(last, exercise));
   const targetRpe = $derived(targetRpeText(instance));
+  const summary = $derived(doneSummary(instance, exercise, records));
 
-  /** Numbers rows show for each set: working sets count from 1, warm-ups wear "W". */
+  /** Working sets count from 1; warm-ups wear a W. */
   const numbers = $derived.by(() => {
     let n = 0;
     return new Map(instance.performed.map((s) => [s.id, s.is_warmup ? 'W' : String(++n)]));
   });
 
-  // --- editing ---------------------------------------------------------------------
-
-  /** A session not started yet is being planned: what is typed is to be lifted, so nothing is done. */
-  const planning = $derived(session.started_at === null);
-
-  /** The unit a row shows and is typed in: its own, else the entry panel's for that set (`unitFor`). */
-  const unitOfRow = (set: PerformedSet): LoadUnit =>
-    unitOf(set) ?? contexts.get(set.id)?.unit ?? 'kg';
-
-  function edit(set: PerformedSet, change: SetEdit): void {
-    const apply = planning ? planSet : editSet;
-    onchange(apply(session, instance.id, set.id, change, measure, unitOfRow(set)));
-  }
-
-  /** A field that does not hold a valid number is put back as it was. */
-  function field(
-    input: HTMLInputElement,
-    parse: (text: string) => number | null | undefined,
-    apply: (value: number | null) => SetEdit,
-    set: PerformedSet,
-    shown: string,
-  ): void {
-    const value = parse(input.value);
-    if (value === undefined) input.value = shown;
-    else edit(set, apply(value));
+  interface Figures {
+    amount: string;
+    unit: string;
+    reps: string;
+    rpe: string;
   }
 
   /**
-   * Tapping an empty field that has a target takes the target, selected so that
-   * typing replaces it: lifting what was planned costs no typing. Never the RPE,
-   * which is what the set felt like, not what was planned.
+   * What a set's row shows: what was lifted, else what is being entered, else what
+   * is asked. A correction not saved yet shows only while the set is in the composer.
    */
-  function takeTarget(
-    input: HTMLInputElement,
-    target: string,
-    parse: (text: string) => number | null | undefined,
-    apply: (value: number) => SetEdit,
-    set: PerformedSet,
-  ): void {
-    // A skipped set shows its target struck through; typing into it is not lifting it.
-    if (locked || set.state !== 'pending' || input.value !== '' || target === '') return;
-    const value = parse(target);
-    if (value === null || value === undefined) return;
-    edit(set, apply(value));
-    input.value = target;
-    requestAnimationFrame(() => input.select());
-  }
-
-  /**
-   * The unit button: the pick is kept for the exercise's rows to come, and so
-   * for an empty row, which has no load to hold it; a row with a number takes
-   * the unit at once.
-   */
-  function switchUnit(set: PerformedSet): void {
-    const next = UNITS[(UNITS.indexOf(unitOfRow(set)) + 1) % UNITS.length];
-    onunit(next);
-    if (amountOf(set) !== null) edit(set, { unit: next });
-  }
-
-  function shownAmount(set: PerformedSet): string {
+  function figuresOf(set: PerformedSet): Figures {
+    const asked = contexts.get(set.id);
+    // A skipped set shows what was asked of it, which a weight the app would suggest is not.
+    const ctx = asked && set.state === 'skipped' ? { ...asked, suggestion: null } : asked;
+    const target = ctx ? rowTargets(instance, set, ctx, timed) : { amount: '', reps: '', rpe: '' };
+    const begun = set.state === 'done' ? null : desk.draft(set.id);
+    const draft = entering?.setId === set.id ? entering.draft : begun;
     const amount = amountOf(set);
-    if (amount === null) return '';
-    return timed ? formatSeconds(amount).replace(' s', '') : String(amount);
+    const own =
+      amount === null ? '' : timed ? formatSeconds(amount).replace(' s', '') : String(amount);
+    const text = draft?.amount || own || target.amount;
+    const unit = timed ? '' : (draft?.unit ?? unitOf(set) ?? ctx?.unit ?? 'kg');
+    return {
+      amount: exercise?.load_type === 'bw_plus' && Number(text) >= 0 && text ? `+${text}` : text,
+      unit,
+      reps: draft?.reps || String(set.reps ?? '') || target.reps,
+      rpe: set.is_warmup ? '' : String(set.rpe ?? '') || target.rpe,
+    };
   }
 
-  const targetsFor = (set: PerformedSet) => {
-    const ctx = contexts.get(set.id);
-    return ctx ? rowTargets(instance, set, ctx, timed) : { amount: '', reps: '', rpe: '' };
-  };
-
-  async function removeAsked(): Promise<void> {
-    menu = false;
-    const logged = instance.performed.filter((s) => s.state === 'done').length;
-    const ok =
-      logged === 0 ||
-      (await confirmDialog({
-        title: `Remove ${name}?`,
-        body: `Its ${logged} done ${logged === 1 ? 'set goes' : 'sets go'} with it.`,
-        confirmLabel: `Remove ${name}`,
-        cancelLabel: 'Keep it',
-        danger: true,
-      }));
-    if (ok) onchange(removeExercise(session, instance.id));
+  function spoken(set: PerformedSet, f: Figures): string {
+    const what = setLabel(instance, set);
+    const skipped = set.state === 'skipped';
+    if (skipped && !f.amount && !f.reps && !f.rpe) return `${what}, skipped`;
+    const load = f.amount ? `${f.amount} ${timed ? '' : f.unit}`.trim() : 'no load yet';
+    const reps = timed || !f.reps ? '' : ` for ${f.reps}`;
+    const rpe = f.rpe ? (set.state === 'done' ? `, RPE ${f.rpe}` : `, target RPE ${f.rpe}`) : '';
+    if (skipped) return `${what}, skipped, was ${f.amount ? load : 'any load'}${reps}${rpe}`;
+    const state = records.has(set.id) ? ', record' : set.state === 'done' ? ', done' : '';
+    return `${what}, ${load}${reps}${rpe}${state}`;
   }
 
-  function move(by: -1 | 1): void {
-    menu = false;
-    onchange(moveExercise(session, instance.id, by));
+  const swipes = (set: PerformedSet) =>
+    locked
+      ? []
+      : [
+          ...(set.state === 'pending'
+            ? [
+                {
+                  label: 'Skip',
+                  icon: 'skip' as const,
+                  onselect: () =>
+                    onact(
+                      skipSet(session, instance.id, set.id, true),
+                      `${setLabel(instance, set)} skipped`,
+                    ),
+                },
+              ]
+            : []),
+          {
+            label: 'Remove',
+            icon: 'trash' as const,
+            danger: true,
+            onselect: () =>
+              onact(removeSet(session, instance.id, set.id), `${setLabel(instance, set)} removed`),
+          },
+        ];
+
+  // --- the exercise's own menu --------------------------------------------------------
+
+  function note(): void {
+    noting = true;
+    tapped = true;
+    requestAnimationFrame(() => document.getElementById(noteId)?.focus());
   }
 
-  // --- a set's menu ----------------------------------------------------------------
-
-  /** Into the app's clipboard to paste into another set, and the phone's as text. */
-  function copySet(set: PerformedSet): void {
-    setMenu = null;
-    const copy = copyOf(set);
-    if (!copy) return;
-    const text = formatSet(set, exercise);
-    clipboard.copy = copy;
-    clipboard.text = text;
-    void navigator.clipboard?.writeText(text).catch(() => {});
-    showToast({ message: 'Set copied', strong: text });
+  function menu(anchor: HTMLElement): void {
+    const change = locked
+      ? []
+      : [
+          [
+            {
+              label: instance.notes ? 'Edit note' : 'Add a note',
+              icon: 'note' as const,
+              onselect: note,
+            },
+            ...(desk.hidesWarmups(instance.id)
+              ? [
+                  {
+                    label: 'Suggest warm-ups',
+                    icon: 'flame' as const,
+                    onselect: () => desk.hideWarmups(instance.id, false),
+                  },
+                ]
+              : []),
+          ],
+          [
+            {
+              label: 'Move up',
+              icon: 'up' as const,
+              disabled: position === 0,
+              onselect: () => onsave(moveExercise(session, instance.id, -1)),
+            },
+            {
+              label: 'Move down',
+              icon: 'downArrow' as const,
+              disabled: position === session.exercises.length - 1,
+              onselect: () => onsave(moveExercise(session, instance.id, 1)),
+            },
+          ],
+          [
+            {
+              label: 'Remove exercise',
+              icon: 'trash' as const,
+              danger: true,
+              onselect: () => onact(removeExercise(session, instance.id), `${name} removed`),
+            },
+          ],
+        ];
+    const see = exercise
+      ? [{ label: 'History', icon: 'clock' as const, onselect: () => onhistory(exercise) }]
+      : [];
+    openMenu(anchor, [see, ...change], { title: name });
   }
 
-  function pasteInto(set: PerformedSet, change: SetEdit): void {
-    setMenu = null;
-    edit(set, change);
-  }
-
-  function setAction(next: Session): void {
-    setMenu = null;
-    onchange(next);
-  }
-
-  const newId = () => crypto.randomUUID();
+  const missingBodyweight = $derived(exercise ? needsBodyweight(session, exercise) : false);
+  const noted = $derived(noting || !!instance.notes);
 </script>
 
-<section
-  use:longpress={() => {
-    if (!locked || exercise) menu = true;
-  }}
-  class="card ex"
-  class:card-current={mode === 'current'}
-  class:card-done={mode === 'done'}
-  class:upcoming={mode === 'upcoming'}
-  aria-label={name}
->
-  {#if !expanded}
-    <button class="fold" aria-expanded="false" onclick={() => (tapped = true)}>
-      <span class="head">
-        <h3 class="name">{name}</h3>
-        {#if mode === 'done'}
-          <span class="seal" aria-label="Done"><Icon name="check" size={14} stroke={2.6} /></span>
-        {:else}
-          <Icon name="down" size="sm" />
+<section class="card ex" class:upcoming={mode === 'upcoming'} aria-label={name} data-reorder>
+  <header use:longpress={{ onpress: menu, drag: locked ? undefined : onlift }}>
+    <button
+      class="head"
+      aria-expanded={open}
+      disabled={mode === 'current'}
+      onclick={() => (tapped = !open)}
+    >
+      <h2 class="name">{name}</h2>
+      {#if open}
+        {#if lastText || targetRpe}
+          <span class="line"
+            >{#if lastText}Last time <b class="tabular">{lastText}</b>{/if}{#if targetRpe}{lastText
+                ? ', target'
+                : 'Target'}
+              {targetRpe}{/if}</span
+          >
         {/if}
-      </span>
-      {#if mode === 'done'}
-        <span class="line figure">
-          {#each summary.sets as s, i (i)}
-            {#if i > 0}<span class="sep">&nbsp;·&nbsp;</span>{/if}<span class:rec={s.record}
-              >{s.text}</span
-            >
-          {:else}
-            <span class="meta">No sets done</span>
-          {/each}
-        </span>
+      {:else if mode === 'done'}
+        <span class="sets"
+          >{#each summary.sets as s, i (i)}<span class="tabular" class:rec={s.record}>{s.text}</span
+            >{:else}No sets done{/each}</span
+        >
         {#if warmupsText(summary.warmups) || recordNote(summary.recordReps)}
-          <span class="foot-line">
-            <span class="meta">{warmupsText(summary.warmups) ?? ''}</span>
-            {#if recordNote(summary.recordReps)}
-              <span class="meta note-record"><Laurel />{recordNote(summary.recordReps)}</span>
-            {/if}
+          <span class="line foot">
+            {#if recordNote(summary.recordReps)}<Laurel />{recordNote(
+                summary.recordReps,
+              )}{:else}{warmupsText(summary.warmups)}{/if}
           </span>
         {/if}
       {:else}
-        <span class="meta">{upcomingLine(instance, lastText)}</span>
+        <span class="line">{upcomingLine(instance, lastText)}</span>
       {/if}
     </button>
-  {:else}
-    <header class="head">
-      <h3 class="name">{name}</h3>
-      <span class="tools">
-        {#if mode !== 'current'}
-          <button
-            class="icon-btn flip"
-            aria-label="Collapse {name}"
-            aria-expanded="true"
-            onclick={() => (tapped = false)}><Icon name="down" size="sm" /></button
-          >
-        {/if}
-        {#if !locked || exercise}
-          <button class="icon-btn" aria-label="More for {name}" onclick={() => (menu = true)}
-            ><Icon name="more" /></button
-          >
-        {/if}
-      </span>
-    </header>
-    {#if lastText}
-      <p class="meta last">
-        Last time <b>{lastText}</b>{#if targetRpe}, target {targetRpe}{/if}
-      </p>
-    {:else if targetRpe}
-      <p class="meta last">Target {targetRpe}</p>
+    {#if mode === 'done' && !open}
+      <span class="seal"><Icon name="check" size={16} stroke={3} label="Done" /></span>
+    {:else if mode !== 'current' && !open}
+      <Icon name="down" size="sm" />
     {/if}
-    {#if noting || instance.notes}
+    {#if open}
+      <button class="icon-btn" aria-label="More for {name}" onclick={(e) => menu(e.currentTarget)}
+        ><Icon name="more" size={22} /></button
+      >
+    {/if}
+  </header>
+
+  {#if open}
+    {#if noted}
       <div class="note">
-        <Notes
-          id="note-{instance.id}"
-          label="Note on {name}"
-          rows={1}
-          placeholder="Note…"
-          saved={locked}
-          value={instance.notes ?? ''}
-          onchange={(text) => onnote(setExerciseNotes(session, instance.id, text))}
-        />
-      </div>
-    {/if}
-
-    {#if chip}
-      <div class="suggest">
-        <button
-          class="sugg-chip"
-          aria-label="Use {chip.load} {chip.unit} for the sets still to do"
-          onclick={() => onchange(applySuggestion(session, instance.id, chip))}
-        >
-          <Icon name={chip.delta > 0 ? 'up' : 'same'} size="sm" stroke={2.4} />
-          <span class="figure-num">{chip.load} {chip.unit}</span>
-        </button>
-        <span class="meta">{chip.reason}</span>
-      </div>
-    {/if}
-
-    {#if plan}
-      <div class="ladder">
-        <div class="ladder-head">
-          <span class="meta">Suggested warm-ups</span>
-          <span class="ladder-actions">
-            <Button
-              variant="link"
-              caps
-              onclick={() => onchange(addWarmups(session, instance.id, plan, plan.rungs, newId))}
-              >Add all</Button
-            >
-            <Button variant="link" caps onclick={onhidewarmups}>Hide</Button>
-          </span>
-        </div>
-        {#each plan.rungs as rung (rung.load)}
-          <div class="row ghost">
-            <span class="n">w</span>
-            <span class="ghost-fig figure-num">{rung.load} × {rung.reps}</span>
-            <button
-              class="add"
-              aria-label="Add warm-up {rung.load} {plan.unit} for {rung.reps}"
-              onclick={() => onchange(addWarmups(session, instance.id, plan, [rung], newId))}
-              ><Icon name="plus" size="sm" stroke={2.4} />Add</button
-            >
-          </div>
-        {/each}
-      </div>
-    {/if}
-
-    <div class="rows">
-      {#each instance.performed as set (set.id)}
-        {@const target = targetsFor(set)}
-        {@const skipped = set.state === 'skipped'}
-        {@const isActive = set.id === active && set.state === 'pending'}
-        {@const isRecord = records.has(set.id) && set.state === 'done' && !set.is_warmup}
-        {@const label = setLabel(instance, set)}
-        <div
-          use:longpress={() => (setMenu = set.id)}
-          class="row"
-          class:timed
-          class:skipped
-          class:warm={set.is_warmup}
-          class:pending={set.state === 'pending' && !isActive}
-          class:done={set.state === 'done'}
-          class:active={isActive}
-          class:record={isRecord}
-        >
-          <button class="n" aria-label="{label} actions" onclick={() => (setMenu = set.id)}
-            >{numbers.get(set.id)}</button
-          >
-          <input
-            inputmode={timed ? 'text' : 'decimal'}
-            aria-label={timed ? 'Time' : 'Load'}
-            readonly={locked}
-            placeholder={target.amount || (timed ? '0:00' : '')}
-            value={shownAmount(set)}
-            onfocus={(e) =>
-              takeTarget(
-                e.currentTarget,
-                target.amount,
-                timed ? parseSeconds : parseNumber,
-                (amount) => ({ amount }),
-                set,
-              )}
-            onchange={(e) =>
-              field(
-                e.currentTarget,
-                timed ? parseSeconds : parseNumber,
-                (amount) => ({ amount }),
-                set,
-                shownAmount(set),
-              )}
+        {#if locked}
+          <p>{instance.notes}</p>
+        {:else}
+          <Notes
+            id={noteId}
+            label="Note on {name}"
+            rows={1}
+            placeholder="A note on {name}"
+            value={instance.notes ?? ''}
+            onchange={(text) => onsave(setExerciseNotes(session, instance.id, text))}
           />
-          {#if !timed}
-            <button
-              class="unit"
-              aria-label="Unit, {unitOfRow(set)}"
-              disabled={locked}
-              onclick={() => switchUnit(set)}>{unitOfRow(set)}</button
-            >
-            <span class="x">×</span>
-            <input
-              inputmode="numeric"
-              aria-label="Reps"
-              readonly={locked}
-              placeholder={target.reps}
-              value={set.reps ?? ''}
-              onfocus={(e) =>
-                takeTarget(e.currentTarget, target.reps, parseNumber, (reps) => ({ reps }), set)}
-              onchange={(e) =>
-                field(
-                  e.currentTarget,
-                  parseNumber,
-                  (reps) => ({ reps }),
-                  set,
-                  String(set.reps ?? ''),
-                )}
-            />
-          {/if}
-          <!-- A set skipped before it had an RPE has none to strike through. -->
-          {#if !set.is_warmup && !(skipped && set.rpe === null)}
-            <span class="x">@</span>
-            <input
-              inputmode="decimal"
-              aria-label="RPE"
-              disabled={planning}
-              readonly={locked}
-              placeholder={isActive ? '—' : target.rpe || '—'}
-              value={set.rpe ?? ''}
-              onchange={(e) =>
-                field(e.currentTarget, parseRpe, (rpe) => ({ rpe }), set, String(set.rpe ?? ''))}
-            />
-          {/if}
-          <span class="st">
-            {#if set.state === 'done'}
-              <button
-                class="status"
-                aria-label="Edit {label.toLowerCase()}"
-                disabled={locked}
-                onclick={() => onentry(set)}
-              >
-                {#if isRecord}
-                  <Laurel /><span class="word record-word">record</span>
-                {:else}
-                  {#if set.is_warmup}<span class="word">warm-up</span>{/if}
-                  <Icon name="check" size={18} stroke={2.4} />
-                {/if}
-              </button>
-            {:else if skipped}
-              <button
-                class="status"
-                aria-label="Enter {label.toLowerCase()}"
-                disabled={locked}
-                onclick={() => onentry(set)}><span class="word">skipped</span></button
-              >
-            {:else}
-              <button
-                class="status open"
-                aria-label="Enter {label.toLowerCase()}"
-                disabled={locked}
-                onclick={() => onentry(set)}><Icon name="sheet" /></button
-              >
-            {/if}
-          </span>
-        </div>
-      {/each}
-    </div>
+        {/if}
+      </div>
+    {/if}
 
-    {#if missingBodyweight && !locked}<p class="meta">
-        Today's bodyweight, below, counts in these sets.
-      </p>{/if}
-    {#if !locked}
-      <div class="foot">
-        <Button variant="link" onclick={() => onchange(addSet(session, instance.id, newId))}
-          >+ Set</Button
+    {#if warmups}
+      <div class="warm" role="group" aria-labelledby="warm-{instance.id}">
+        <p id="warm-{instance.id}">Add a warm-up</p>
+        {#each warmups.rungs as rung (rung.load)}
+          <button
+            class="rung"
+            aria-label="Add {rung.load} {warmups.unit} for {rung.reps}"
+            onclick={() => warmUp(warmups, [rung])}
+            ><span class="tabular">{rung.load} × {rung.reps}</span></button
+          >
+        {/each}
+        {#if warmups.rungs.length > 1}
+          <button
+            class="all"
+            aria-label="Add all the warm-ups"
+            onclick={() => warmUp(warmups, warmups.rungs)}>All</button
+          >
+        {/if}
+        <button
+          class="icon-btn"
+          aria-label="Hide suggested warm-ups"
+          onclick={() => desk.hideWarmups(instance.id, true)}
+          ><Icon name="close" size={16} /></button
         >
-        <Button variant="link" onclick={() => (noting = !noting)}>Note</Button>
+      </div>
+    {/if}
+
+    {#if instance.performed.length}
+      <div class="columns" class:timed aria-hidden="true">
+        <span>Set</span>
+        <span>{timed ? 'Time' : 'Load'}</span>
+        {#if !timed}<span>Reps</span>{/if}
+        <span>RPE</span>
+      </div>
+      {#each instance.performed as set (set.id)}
+        {@const f = figuresOf(set)}
+        <SetRow
+          id={set.id}
+          number={numbers.get(set.id) ?? ''}
+          {...f}
+          state={set.state}
+          active={entering?.setId === set.id}
+          warmup={set.is_warmup}
+          record={records.has(set.id) && set.state === 'done' && !set.is_warmup}
+          {timed}
+          label={spoken(set, f)}
+          onselect={() => onselect(set)}
+          onmenu={(anchor) => onsetmenu(set, anchor)}
+          onreorder={locked ? undefined : (from, to) => onmoveset(set, to - from)}
+          actions={swipes(set)}
+        />
+      {/each}
+    {/if}
+
+    {#if missingBodyweight && !locked}
+      <button class="line-act" onclick={onbodyweight}
+        ><Icon name="scale" size={20} />Enter today’s bodyweight, which counts in these sets</button
+      >
+    {/if}
+    {#if !locked}
+      <div class="line-acts">
+        <button class="line-act" onclick={() => onsave(addSet(session, instance.id, newId))}
+          ><Icon name="plus" size={20} stroke={2.2} />Add set</button
+        >
+        {#if !noted}
+          <button class="line-act side" aria-label="Note on {name}" onclick={note}
+            ><Icon name="note" size={20} />Note</button
+          >
+        {/if}
       </div>
     {/if}
   {/if}
 </section>
 
-<Sheet open={menu} onclose={() => (menu = false)} label="{name}, options">
-  <p class="caps menu-title">{name}</p>
-  <ul class="group menu">
-    {#if !locked}
-      <li class="row-link">
-        <button disabled={position === 0} onclick={() => move(-1)}
-          ><span class="grow t">Move up</span><Icon name="up" size="sm" /></button
-        >
-      </li>
-      <li class="row-link">
-        <button disabled={position === session.exercises.length - 1} onclick={() => move(1)}
-          ><span class="grow t">Move down</span><span class="flip"
-            ><Icon name="up" size="sm" /></span
-          ></button
-        >
-      </li>
-      <li class="row-link">
-        <button
-          onclick={() => {
-            menu = false;
-            noting = true;
-            tapped = true;
-          }}
-          ><span class="grow t">{instance.notes ? 'Edit note' : 'Add a note'}</span><Icon
-            name="edit"
-            size="sm"
-          /></button
-        >
-      </li>
-    {/if}
-    {#if exercise}
-      <li class="row-link">
-        <button
-          onclick={() => {
-            menu = false;
-            onhistory(exercise);
-          }}><span class="grow t">History of {name}</span><Icon name="chev" size="sm" /></button
-        >
-      </li>
-    {/if}
-    {#if !locked}
-      <li class="row-link">
-        <button class="destroy" onclick={removeAsked}
-          ><span class="grow t">Remove {name}</span><Icon name="close" size="sm" /></button
-        >
-      </li>
-    {/if}
-  </ul>
-</Sheet>
-
-<Sheet
-  open={menuSet !== null}
-  onclose={() => (setMenu = null)}
-  label="{name}, {menuSet ? setLabel(instance, menuSet) : ''}"
->
-  {#if menuSet}
-    {@const copy = copyOf(menuSet)}
-    {@const paste = clipboard.copy ? pasteEdit(clipboard.copy, measure) : null}
-    {@const at = instance.performed.indexOf(menuSet)}
-    {@const skipped = menuSet.state === 'skipped'}
-    <p class="caps menu-title">
-      {name} · {setLabel(instance, menuSet)}{copy ? ` · ${formatSet(menuSet, exercise)}` : ''}
-    </p>
-    <ul class="group menu">
-      <li class="row-link">
-        <button disabled={!copy} onclick={() => copySet(menuSet)}
-          ><span class="grow t">Copy</span><Icon name="copy" size="sm" /></button
-        >
-      </li>
-      {#if !locked}
-        <li class="row-link">
-          <button disabled={!paste} onclick={() => paste && pasteInto(menuSet, paste)}
-            ><span class="grow t">Paste{paste ? ` ${clipboard.text}` : ''}</span><Icon
-              name="paste"
-              size="sm"
-            /></button
-          >
-        </li>
-        <li class="row-link">
-          <button onclick={() => setAction(duplicateSet(session, instance.id, menuSet.id, newId))}
-            ><span class="grow t">Duplicate</span><Icon name="plus" size="sm" /></button
-          >
-        </li>
-        <li class="row-link">
-          <button
-            disabled={at === 0}
-            onclick={() => setAction(moveSet(session, instance.id, menuSet.id, -1))}
-            ><span class="grow t">Move up</span><Icon name="up" size="sm" /></button
-          >
-        </li>
-        <li class="row-link">
-          <button
-            disabled={at === instance.performed.length - 1}
-            onclick={() => setAction(moveSet(session, instance.id, menuSet.id, 1))}
-            ><span class="grow t">Move down</span><span class="flip"
-              ><Icon name="up" size="sm" /></span
-            ></button
-          >
-        </li>
-        <li class="row-link">
-          <button
-            onclick={() => {
-              setMenu = null;
-              edit(menuSet, { is_warmup: !menuSet.is_warmup });
-            }}><span class="grow t">{menuSet.is_warmup ? 'Not a warm-up' : 'Warm-up'}</span></button
-          >
-        </li>
-        <li class="row-link">
-          <button onclick={() => setAction(skipSet(session, instance.id, menuSet.id, !skipped))}
-            ><span class="grow t">{skipped ? 'Not skipped' : 'Skip'}</span></button
-          >
-        </li>
-        <li class="row-link">
-          <button
-            class="destroy"
-            onclick={() => setAction(removeSet(session, instance.id, menuSet.id))}
-            ><span class="grow t">Remove set</span><Icon name="close" size="sm" /></button
-          >
-        </li>
-      {/if}
-    </ul>
-  {/if}
-</Sheet>
-
 <style>
   .ex {
-    margin: 0 12px var(--space-2);
-    padding: var(--space-3) 14px var(--space-1);
+    --set-columns: 38px minmax(0, 1.35fr) minmax(0, 0.8fr) minmax(0, 0.8fr) 34px;
+    margin-bottom: 10px;
+    padding: 0 0 4px;
+    overflow: hidden;
   }
 
-  /* An exercise still to come: no shadow and no fill, a dashed edge: it is a promise, not yet a card. */
-  .upcoming {
-    background: transparent;
-    border: var(--hairline) dashed var(--line-strong);
-    box-shadow: none;
-    color: var(--ink-2);
-  }
-
-  /* A collapsed card is one big button: the tap opens it. */
-  .fold {
-    display: grid;
-    gap: var(--space-1);
-    width: 100%;
-    min-height: var(--tap);
-    padding: 0 0 var(--space-2);
-    text-align: left;
-  }
-
-  .head {
+  header {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    min-height: var(--tap);
-  }
-
-  .fold .head {
-    min-height: 32px;
-  }
-
-  .name {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .upcoming .name {
+    padding-right: var(--space-4);
     color: var(--ink-2);
   }
-
-  .tools {
-    display: flex;
-    margin: -4px -10px -4px 0;
-    color: var(--ink-2);
-  }
-
-  .tools .icon-btn {
+  header .icon-btn {
+    align-self: flex-start;
+    margin: 6px -10px 0 0;
     color: inherit;
   }
 
-  .seal {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    border: var(--stroke) solid var(--success);
-    border-radius: var(--radius-pill);
-    background: var(--success-wash);
-    color: var(--success);
+  .head {
+    display: grid;
+    flex: 1;
+    gap: 3px;
+    min-width: 0;
+    padding: 14px var(--space-4) 10px;
+    text-align: left;
   }
-
-  .line {
-    overflow: hidden;
-    font: var(--fw-medium) 1.0625rem / var(--lh-snug) var(--font-num);
+  .name {
     color: var(--ink);
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
-
-  .sep {
-    color: var(--muted);
+  .line,
+  .sets {
+    font-size: 14px;
+    line-height: 1.35;
+    color: var(--ink-2);
   }
-
-  .rec {
-    text-decoration: underline;
-    text-decoration-color: var(--laurel-fill);
-    text-decoration-thickness: 2px;
-    text-underline-offset: 3px;
+  .line b {
+    color: var(--ink);
   }
-
-  .foot-line {
+  .sets {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
+    flex-wrap: wrap;
+    gap: 2px 14px;
+    font-size: var(--fs-meta);
+    color: var(--ink);
   }
-
-  .note-record {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
+  .rec {
     color: var(--laurel);
   }
-
-  .last {
-    margin: 0;
+  .foot {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
-
-  .last b {
-    font: var(--fw-strong) 1rem var(--font-num);
-    font-style: normal;
-    color: var(--ink);
+  .seal {
+    color: var(--success);
   }
 
   .note {
-    width: 100%;
+    margin: 0 var(--space-4) 10px;
+  }
+  .note p {
     font-size: var(--fs-meta);
-    color: var(--ink-2);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
-  .suggest {
+  .warm {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2);
-    margin-top: var(--space-2);
+    column-gap: 2px;
+    margin: 0 10px 8px;
+    padding: 4px 4px 1px 10px;
+    border-radius: 16px;
+    background: var(--fill);
   }
-
-  .sugg-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: var(--tap);
-    padding: 0 var(--space-3);
-    border: var(--stroke) solid var(--accent);
-    border-radius: var(--radius-pill);
-    background: var(--accent-wash);
-    color: var(--accent);
-    font-size: 1.0625rem;
-  }
-
-  .suggest .meta {
-    min-width: 0;
-    flex: 1 1 8rem;
-  }
-
-  .ladder {
-    margin-top: var(--space-2);
-  }
-
-  .ladder-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    min-height: var(--tap);
-  }
-
-  /* Link buttons pad their words; the end ones lean out so the words meet the card's edges. */
-  .ladder-actions {
-    display: flex;
-    gap: var(--space-1);
-    margin-right: calc(-1 * var(--space-2));
-  }
-
-  .rows {
-    display: grid;
-    gap: 2px;
-    margin-top: var(--space-2);
-  }
-
-  /*
-   * Every row has the same columns, the status one fixed, so a stack of rows
-   * reads as a table: a "record" or "warm-up" at the end never pushes its own
-   * row's figures out of line with the rows around it.
-   */
-  .row {
-    display: grid;
-    grid-template-columns:
-      26px minmax(0, 1fr) 30px 12px minmax(0, 0.7fr) 14px minmax(0, 0.7fr)
-      60px;
-    align-items: center;
-    gap: 2px;
-    min-height: var(--tap);
-    padding: 0 0 0 2px;
-    border-radius: var(--radius-sm);
-  }
-
-  .row.timed {
-    grid-template-columns: 26px minmax(0, 1fr) 14px minmax(0, 0.7fr) 60px;
-  }
-
-  .row input {
+  .warm p {
     width: 100%;
-    min-width: 0;
-    padding: 0;
-    border-bottom-color: transparent;
-    font: var(--fw-medium) var(--fs-row) / 1 var(--font-num);
-    text-align: center;
+    margin-bottom: 6px;
+    padding-left: 4px;
+    font-size: var(--fs-foot);
+    line-height: 22px;
+    color: var(--ink-2);
   }
-
-  .row input::placeholder {
-    color: var(--muted);
-    opacity: 1;
-  }
-
-  .row input:focus {
-    border-bottom: var(--stroke-strong) solid var(--accent);
-  }
-
-  /* Locked, a set is read, not written on: no line where the caret would go, no pointer. */
-  .row input:read-only:focus {
-    border-bottom-color: transparent;
-  }
-
-  .row button:disabled {
-    cursor: default;
-  }
-
-  .n {
-    min-height: var(--tap);
-    font: var(--fw-strong) 0.9375rem / 1 var(--font-num);
-    color: var(--ink);
-  }
-
-  .x {
-    text-align: center;
-    color: var(--muted);
-    font-size: 0.85em;
-  }
-
-  .unit {
-    min-height: var(--tap);
-    font: var(--fw-strong) var(--fs-label) / 1 var(--font-display);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--muted);
-  }
-
-  /* Always the last column, even in a row that has no RPE cells before it. */
-  .st {
-    display: flex;
-    grid-column: -2;
-    align-items: center;
-    justify-content: flex-end;
-  }
-
-  .status {
-    display: inline-flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 4px;
+  /* The pill is what shows; the 44 px around it is what is tapped. */
+  .rung {
     min-width: var(--tap);
-    min-height: var(--tap);
-    color: var(--success);
-  }
-
-  .word {
-    font: italic 0.9375rem / 1 var(--font-text);
-    color: var(--muted);
-  }
-
-  .open {
-    color: var(--ink-2);
-  }
-
-  /* A warm-up is quiet: smaller figures, "W" in the display face, and no RPE to ask for. */
-  .warm input {
-    font-size: 1.0625rem;
-    color: var(--ink-2);
-  }
-
-  .warm .n {
-    font-family: var(--font-display);
-    font-size: var(--fs-label);
-    color: var(--muted);
-  }
-
-  .warm .status {
-    color: var(--muted);
-  }
-
-  /* No RPE cells in a warm-up row: its status takes their place, and its figures stay in line. */
-  .row.warm:not(.timed) .st {
-    grid-column: 6 / -1;
-  }
-
-  .row.warm.timed .st {
-    grid-column: 3 / -1;
-  }
-
-  .row.pending {
-    outline: var(--stroke) dashed var(--line-strong);
-    outline-offset: -1.5px;
-  }
-
-  .row.done .x {
-    color: var(--muted);
-  }
-
-  .row.done input[aria-label='RPE'] {
-    color: var(--ink-2);
-  }
-
-  /* A skipped set was planned and deliberately not done: it stays, struck through. */
-  .skipped input,
-  .skipped input::placeholder,
-  .skipped .n,
-  .skipped .x {
-    text-decoration: line-through;
-    color: var(--muted);
-  }
-
-  /*
-   * A record set: the gilded wash, and its load and reps underlined in gilt. The
-   * wash reaches past the row's edges and the padding takes it back, so the
-   * figures stay in their columns and the word at the end has room inside it.
-   */
-  .record {
-    margin-inline: -6px;
-    padding-inline: 8px 6px;
-    background: var(--laurel-wash);
-  }
-
-  .record input[aria-label='Load'],
-  .record input[aria-label='Reps'] {
-    border-bottom: var(--stroke-strong) solid var(--laurel-fill);
-  }
-
-  .record .status {
-    color: var(--laurel);
-  }
-
-  .record-word {
-    color: var(--laurel);
-  }
-
-  /* The set being entered: the one inversion in the list, ringed in the accent. */
-  .active {
-    min-height: 54px;
-    margin: 2px -6px;
-    padding-inline: 8px 6px;
-    outline: none;
-    background: var(--figure);
-    color: var(--on-figure);
-    box-shadow:
-      0 0 0 3px var(--surface),
-      0 0 0 4.5px var(--accent);
-  }
-
-  .active input,
-  .active .n {
-    color: var(--on-figure);
-  }
-
-  .active input {
-    font-size: var(--fs-row-active);
-    font-weight: var(--fw-num);
-  }
-
-  /* A target not yet lifted reads as figures, a little dimmed; only the empty RPE is the accent's dash. */
-  .active input::placeholder {
-    color: color-mix(in srgb, var(--on-figure) 80%, transparent);
-  }
-
-  .active input[aria-label='RPE']::placeholder {
-    color: var(--figure-accent);
-  }
-
-  .active input:focus {
-    border-bottom-color: var(--figure-accent);
-  }
-
-  .active .n {
-    font-size: 1.125rem;
-    font-weight: var(--fw-display);
-    color: var(--figure-accent);
-  }
-
-  .active .x,
-  .active .unit {
-    color: var(--on-figure);
-    opacity: 0.7;
-  }
-
-  .active .open {
-    color: var(--figure-accent);
-  }
-
-  /* A suggested warm-up: only a suggestion, so no box, italic and muted. */
-  .ghost {
-    grid-template-columns: 26px minmax(0, 1fr) auto;
-    font-style: italic;
-    color: var(--muted);
-  }
-
-  .ghost .n {
-    display: block;
-    min-height: 0;
-    text-align: center;
-    font: italic var(--fw-text) 0.9375rem / 1 var(--font-text);
-    color: var(--muted);
-  }
-
-  .ghost-fig {
-    font-size: 1.0625rem;
-    font-weight: var(--fw-medium);
-    text-align: center;
-    color: var(--muted);
-  }
-
-  .add {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    min-height: var(--tap);
-    margin-right: calc(-1 * var(--space-2));
-    padding: 0 var(--space-2);
+    font-size: var(--fs-meta);
     color: var(--accent);
-    font: var(--fw-display) var(--fs-label) / 1 var(--font-display);
-    font-style: normal;
-    letter-spacing: var(--ls-caps);
-    text-transform: uppercase;
+    white-space: nowrap;
   }
-
-  /* Under the set's figures, the words starting where its load does; a narrow phone wraps them whole. */
-  .flip :global(svg) {
-    transform: rotate(180deg);
+  .rung span {
+    display: block;
+    margin: 0 1px;
+    padding: 0 6px;
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    line-height: 32px;
   }
-
-  span.flip {
-    display: inline-flex;
+  .rung:active span {
+    background: var(--fill-strong);
   }
-
-  .menu-title {
-    margin: 0 0 var(--space-2);
+  .all {
+    min-width: var(--tap);
+    font-size: var(--fs-meta);
+    font-weight: var(--fw-strong);
+    color: var(--accent);
+  }
+  /* On the label's line, reaching up over it so that it stays clear of the rungs. */
+  .warm .icon-btn {
+    position: absolute;
+    top: -7px;
+    right: 0;
+    margin: 0;
     color: var(--ink-2);
   }
 
-  .menu {
-    margin: 0;
+  .columns {
+    display: grid;
+    grid-template-columns: var(--set-columns);
+    padding: 0 12px;
+    font-size: var(--fs-caption);
+    line-height: 22px;
+    text-align: center;
+    color: var(--ink-2);
+  }
+  .columns.timed span:nth-child(2) {
+    grid-column: span 2;
   }
 
-  .menu button:disabled {
-    opacity: 0.4;
+  .line-act {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 48px;
+    padding: 0 20px;
+    font-size: 16px;
+    line-height: 1.3;
+    text-align: left;
+    color: var(--accent);
   }
-
-  .menu .destroy {
-    color: var(--danger);
+  .line-acts {
+    display: flex;
+    justify-content: space-between;
+  }
+  .line-acts .line-act {
+    width: auto;
+  }
+  .side {
+    gap: 7px;
+  }
+  .line-act:active {
+    opacity: 0.5;
   }
 </style>

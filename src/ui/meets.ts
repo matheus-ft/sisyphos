@@ -1,3 +1,4 @@
+import { daysBetween } from '../metrics/dates';
 import { CONFIG } from '../metrics/definitions';
 import type {
   CompetitionLift,
@@ -17,9 +18,11 @@ import {
   LIFTS,
   MAX_RANGE,
   parseKg,
+  stanceText,
   validDate,
   whenText,
   type BestLine,
+  type Problem,
 } from './lifter';
 
 /**
@@ -71,9 +74,25 @@ export function meetsNewestFirst(meets: readonly Meet[]): Meet[] {
   return [...meets].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 }
 
-/** The most recent meet, or null before the first. */
-export function latestMeet(meets: readonly Meet[]): Meet | null {
-  return meetsNewestFirst(meets)[0] ?? null;
+/** Meets still to come, soonest first; one today is among them until it has an attempt. */
+export function meetsAhead(meets: readonly Meet[], today: IsoDate): Meet[] {
+  return meetsNewestFirst(meets)
+    .filter((m) => isAhead(m, today))
+    .reverse();
+}
+
+/** Meets lifted, newest first. */
+export function meetsBehind(meets: readonly Meet[], today: IsoDate): Meet[] {
+  return meetsNewestFirst(meets).filter((m) => !isAhead(m, today));
+}
+
+function isAhead(meet: Meet, today: IsoDate): boolean {
+  return meet.date === today ? !hasBeenLifted(meet) : meet.date > today;
+}
+
+/** Whether it has any attempt, good or missed. */
+export function hasBeenLifted(meet: Meet): boolean {
+  return LIFTS.some((lift) => meet.lifts[lift].some((slot) => slot !== null));
 }
 
 // --- bests across meets ----------------------------------------------------------------
@@ -134,8 +153,30 @@ export function bestOfExercise(meets: readonly Meet[], exerciseId: string): Meet
 }
 
 /**
+ * The exercises a lift was ever taken as at a meet, good or missed. A stance is
+ * named only when there is more than one: with one, naming it adds nothing.
+ */
+function stancesTaken(meets: readonly Meet[], lift: CompetitionLift): Set<string> {
+  return new Set(meets.flatMap((m) => m.lifts[lift].flatMap((s) => (s ? [s.exercise_id] : []))));
+}
+
+/** Per lift, "Sumo" or "Conventional": how it was done at `meet`; null where there is nothing to tell apart. */
+export function meetStances(
+  meet: Meet,
+  meets: readonly Meet[],
+  library: readonly Exercise[],
+): Record<CompetitionLift, string | null> {
+  const stance = (lift: CompetitionLift): string | null => {
+    const here = [...stancesTaken([meet], lift)];
+    if (here.length === 0 || stancesTaken(meets, lift).size < 2) return null;
+    return here.map((id) => stanceText(library.find((e) => e.id === id)?.name ?? id)).join(' and ');
+  };
+  return { squat: stance('squat'), bench: stance('bench'), deadlift: stance('deadlift') };
+}
+
+/**
  * The lift's all-time meet best as a reference max's card shows it, naming the
- * stance once the lifter has made more than one good attempt of different ones.
+ * stance once the lifter has taken more than one to a meet.
  */
 export function meetBestLine(
   lift: CompetitionLift,
@@ -144,12 +185,11 @@ export function meetBestLine(
 ): BestLine | null {
   const best = bestOfLift(meets, lift);
   if (!best) return null;
-  const stances = new Set(goodAttempts(meets, lift).map((r) => r.exercise_id));
   const name = library.find((e) => e.id === best.exercise_id)?.name ?? best.exercise_id;
   return {
     kg: best.kg,
     date: best.date,
-    exercise: stances.size > 1 ? name : null,
+    exercise: stancesTaken(meets, lift).size > 1 ? name : null,
     meet: best.meet,
   };
 }
@@ -201,8 +241,8 @@ export interface LiftSummary {
   lift: CompetitionLift;
   /** The all-time meet best, with the stance named once the lifter has taken more than one. */
   best: (MeetLift & { exercise: string | null }) | null;
-  /** The lift's best at the most recent meet; null when that meet did not have one. */
-  latest: { kg: number; exercise: string | null } | null;
+  /** The best at the latest meet, likewise. */
+  latest: (MeetLift & { exercise: string | null }) | null;
 }
 
 export interface MeetsSummary {
@@ -210,27 +250,25 @@ export interface MeetsSummary {
   total: ReturnType<typeof bestTotal>;
   /** The sum of the all-time bests of the three lifts; null while one has none. */
   theoretical: number | null;
-  /** The most recent meet, and what it totalled. */
+  /** The newest meet lifted, to hold against the bests; null until a second one gives it something to say. */
   latest: { meet: Meet; total: number | null } | null;
 }
 
-/** Per lift, the all-time meet best and the most recent meet's; and the totals. */
+/** Per lift, the all-time meet best and the latest meet's; and the totals. */
 export function meetsSummary(meets: readonly Meet[], library: readonly Exercise[]): MeetsSummary {
   const names = new Map(library.map((e) => [e.id, e.name]));
-  const latest = latestMeet(meets);
-  // A stance is named only when more than one has been lifted: with one, it adds nothing.
-  const stances = (lift: CompetitionLift) =>
-    new Set(goodAttempts(meets, lift).map((r) => r.exercise_id)).size;
   const name = (lift: CompetitionLift, id: string) =>
-    stances(lift) > 1 ? (names.get(id) ?? id) : null;
+    stancesTaken(meets, lift).size > 1 ? (names.get(id) ?? id) : null;
+  const lifted = meetsNewestFirst(meets).filter(hasBeenLifted);
+  const latest = lifted.length > 1 ? lifted[0] : null;
   return {
     lifts: LIFTS.map((lift): LiftSummary => {
       const best = bestOfLift(meets, lift);
-      const there = latest ? liftBest(latest.lifts[lift]) : null;
+      const last = latest && bestOfLift([latest], lift);
       return {
         lift,
         best: best && { ...best, exercise: name(lift, best.exercise_id) },
-        latest: there && { kg: there.weight_kg, exercise: name(lift, there.exercise_id) },
+        latest: last && { ...last, exercise: name(lift, last.exercise_id) },
       };
     }),
     total: bestTotal(meets),
@@ -246,22 +284,49 @@ export function meetTitle(meet: Meet): string {
   return meet.name ?? `Meet of ${dayAndMonth(meet.date)} ${meet.date.slice(0, 4)}`;
 }
 
-/** "16 May 2026 · Lisbon": when, and where if known. */
+/** "16 May, Lisbon": when, and where if known. */
 export function meetWhen(meet: Meet, today: IsoDate): string {
-  return [whenText(meet.date, today), meet.location].filter(Boolean).join(' · ');
+  return [whenText(meet.date, today), meet.location].filter(Boolean).join(', ');
 }
 
-/** "600 kg", or a dash while a lift has no good attempt. */
+/** "600 kg", or in words that a lift has no good attempt: an empty space would say nothing. */
 export function totalText(total: number | null): string {
-  return total === null ? '—' : `${kgText(total)} kg`;
+  return total === null ? 'No total' : `${kgText(total)} kg`;
 }
 
-/** Agora's row: how many meets and the best total, or that there are none. */
-export function meetsLine(meets: readonly Meet[]): string {
-  if (meets.length === 0) return 'None yet';
-  const count = `${meets.length} ${meets.length === 1 ? 'meet' : 'meets'}`;
+/** "Today", "Tomorrow", "In 42 days": how far off a meet to come is. */
+export function untilText(date: IsoDate, today: IsoDate): string {
+  const days = daysBetween(today, date);
+  return days <= 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`;
+}
+
+/**
+ * Agora's row: how far off the next meet is at its right, and under it what the
+ * ones behind came to, which a meet ahead does not make less worth knowing.
+ */
+export function meetsLine(
+  meets: readonly Meet[],
+  today: IsoDate,
+): { value: string; detail: string } {
+  if (meets.length === 0) return { value: 'None yet', detail: '' };
+  const [next] = meetsAhead(meets, today);
+  const count = meetsBehind(meets, today).length;
   const total = bestTotal(meets);
-  return total ? `${count} · best total ${kgText(total.kg)} kg` : count;
+  return {
+    value: next ? untilText(next.date, today) : '',
+    detail:
+      count === 0
+        ? ''
+        : `${count} past ${count === 1 ? 'meet' : 'meets'}${total ? `, best total ${kgText(total.kg)} kg` : ''}`,
+  };
+}
+
+/** "Squat 200 good, 210 missed": a lift's attempts read out; null when none was taken. */
+export function attemptsSpoken(meet: Meet, lift: CompetitionLift): string | null {
+  const said = meet.lifts[lift].flatMap((slot) =>
+    slot ? [`${kgText(slot.weight_kg)} ${slot.good ? 'good' : 'missed'}`] : [],
+  );
+  return said.length === 0 ? null : `${LIFT_NAMES[lift]} ${said.join(', ')}`;
 }
 
 // --- the exercises a meet's attempts can be of ---------------------------------------------
@@ -403,35 +468,68 @@ const taken = (a: AttemptForm) => a.kg.trim() !== '';
 
 const PLACING = /^\d+$/;
 
-/** Why a meet cannot be saved, or null. */
+/** Whether the form's day has come: until then it holds the entry, not the lifting. */
+export function isLiftable(form: MeetForm, today: IsoDate): boolean {
+  return validDate(form.date, today) !== null;
+}
+
+/** Any attempt filled in. */
+export function hasAttempts(form: MeetForm): boolean {
+  return LIFTS.some((lift) => form.lifts[lift].some(taken));
+}
+
+/** The furthest a meet's date may be: only a slip of a finger is years away. */
+const LATEST = '9999-12-31';
+
+/**
+ * Why a meet cannot be saved, or null. A meet may be ahead, entered for its
+ * date; its attempts wait until it has been lifted. An attempt's field is its
+ * lift and number: "squat-2".
+ */
 export function meetProblem(
   form: MeetForm,
   library: readonly Exercise[],
   today: IsoDate,
-): string | null {
-  if (!validDate(form.date, today)) return 'Pick a date that is not in the future.';
+): Problem | null {
+  if (!validDate(form.date, LATEST)) return { field: 'date', text: 'Pick the day of the meet.' };
+  if (!isLiftable(form, today) && hasAttempts(form)) {
+    return { field: 'date', text: 'It has attempts, so its date cannot be in the future.' };
+  }
   for (const lift of LIFTS) {
     const allowed = new Set(meetExercises(library, lift).map((e) => e.id));
     for (const [i, attempt] of form.lifts[lift].entries()) {
       if (!taken(attempt)) continue;
       const where = `${LIFT_NAMES[lift]} ${i + 1}`;
+      const field = `${lift}-${i + 1}`;
       if (parseKg(attempt.kg, MAX_RANGE) === null) {
-        return `${where}: enter the weight in kilograms, between ${MAX_RANGE.min} and ${MAX_RANGE.max}, or leave it empty.`;
+        return {
+          field,
+          text: `${where}: enter the weight in kilograms, between ${MAX_RANGE.min} and ${MAX_RANGE.max}, or leave it empty.`,
+        };
       }
-      if (!allowed.has(attempt.exerciseId)) return `${where}: pick the ${lift} that was lifted.`;
+      if (!allowed.has(attempt.exerciseId)) {
+        return { field, text: `${where}: pick the ${lift} that was lifted.` };
+      }
     }
   }
   if (form.bodyweight.trim() !== '' && parseKg(form.bodyweight, BODYWEIGHT_RANGE) === null) {
-    return `Bodyweight is in kilograms, between ${BODYWEIGHT_RANGE.min} and ${BODYWEIGHT_RANGE.max}.`;
+    return {
+      field: 'bodyweight',
+      text: `Bodyweight is in kilograms, between ${BODYWEIGHT_RANGE.min} and ${BODYWEIGHT_RANGE.max}.`,
+    };
   }
   if (form.placing.trim() !== '') {
     if (!PLACING.test(form.placing.trim()) || Number(form.placing) < 1) {
-      return 'Placing is a whole number from 1.';
+      return { field: 'placing', text: 'Placing is a whole number from 1.' };
     }
   }
-  const anything =
-    form.name.trim() !== '' || LIFTS.some((lift) => form.lifts[lift].some((a) => taken(a)));
-  return anything ? null : 'Give the meet a name or at least one attempt.';
+  if (form.name.trim() !== '' || hasAttempts(form)) return null;
+  return {
+    field: 'name',
+    text: isLiftable(form, today)
+      ? 'Give the meet a name or at least one attempt.'
+      : 'Give the meet a name.',
+  };
 }
 
 const text = (value: string): string | null => (value.trim() === '' ? null : value.trim());
@@ -467,8 +565,54 @@ export function meetFrom(
   };
 }
 
-/** What a toast or a delete confirmation calls the meet: its name and total. */
+/** What a toast calls the meet: its name and total. */
 export function meetSaid(meet: Meet): string {
   const total = meetTotal(meet);
-  return total === null ? meetTitle(meet) : `${meetTitle(meet)} · ${kgText(total)} kg`;
+  return total === null ? meetTitle(meet) : `${meetTitle(meet)}, ${kgText(total)} kg`;
+}
+
+// --- a form not yet saved ------------------------------------------------------------------
+
+/** Where the editor's unsaved form is kept: iOS can end the app halfway through nine attempts. */
+export const DRAFT_KEY = 'sisyphos.meet-draft';
+
+export interface MeetDraft {
+  /** The meet being changed; null for a new one. */
+  id: Id | null;
+  form: MeetForm;
+}
+
+/** The draft kept, or null for none and for anything that is not one. */
+export function parseDraft(json: string | null): MeetDraft | null {
+  if (!json) return null;
+  try {
+    const { id, form } = JSON.parse(json) as MeetDraft;
+    if (id !== null && typeof id !== 'string') return null;
+    const texts = [
+      form.date,
+      form.name,
+      form.location,
+      form.federation,
+      form.weightClass,
+      form.equipment,
+      form.bodyweight,
+      form.placing,
+      form.notes,
+    ];
+    const whole =
+      texts.every((t) => typeof t === 'string') &&
+      LIFTS.every(
+        (lift) =>
+          form.lifts[lift].length === ATTEMPTS &&
+          form.lifts[lift].every(
+            (a) =>
+              typeof a.exerciseId === 'string' &&
+              typeof a.kg === 'string' &&
+              typeof a.good === 'boolean',
+          ),
+      );
+    return whole ? { id, form } : null;
+  } catch {
+    return null;
+  }
 }

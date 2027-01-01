@@ -9,23 +9,24 @@
     describeConflict,
     describeLibraryConflict,
     exerciseNames,
+    keepQuestion,
     keptMessage,
     whenLabel,
     type ConflictSide,
     type ConflictView,
     type LibraryConflictView,
-    type Span,
+    type SideLine,
   } from '../../conflicts';
   import Button from '../../kit/Button.svelte';
   import EmptyState from '../../kit/EmptyState.svelte';
-  import ScreenHeader from '../../kit/ScreenHeader.svelte';
-  import { showToast } from '../../overlays.svelte';
-  import { routeHash } from '../../route';
+  import NavBar from '../../kit/NavBar.svelte';
+  import { confirmDialog, showToast } from '../../overlays.svelte';
 
   /**
-   * Agora › Conflicts: two devices changed the same thing, so each conflict
-   * sets both versions out, with only what differs marked, to keep one.
-   * Nothing is lost until then.
+   * Agora › Conflicts: two devices changed the same thing, so each conflict sets
+   * both versions out, one above the other, with only what differs shown and
+   * marked, to keep one. Nothing is lost until then, and keeping one is asked
+   * about first: the other is gone from the app afterwards.
    */
 
   let conflicts = $state<ConflictView[]>([]);
@@ -89,9 +90,17 @@
     showToast({ message });
   }
 
-  async function resolve(id: string, side: ConflictSide): Promise<void> {
+  /** The conflicts whose lines alike in both versions are shown too. */
+  let unfolded = $state.raw<readonly string[]>([]);
+  function unfold(id: string): void {
+    unfolded = unfolded.includes(id) ? unfolded.filter((x) => x !== id) : [...unfolded, id];
+  }
+
+  async function resolve(id: string, side: ConflictSide, other: ConflictSide): Promise<void> {
     const storage = app.storage;
     if (!storage || busy) return;
+    if (!(await confirmDialog({ ...keepQuestion(side, other), cancelLabel: 'Not yet' }))) return;
+    if (busy) return;
     busy = true;
     try {
       try {
@@ -127,9 +136,19 @@
   async function resolveLibrary(conflict: LibraryConflict, keepMine: boolean): Promise<void> {
     const storage = app.storage;
     if (!storage || busy) return;
+    const ok = await confirmDialog({
+      title: keepMine ? 'Keep your version?' : "Keep the app's version?",
+      body: keepMine
+        ? "Your sessions use it in place of the app's. github.com opens with a proposal to change the shared library, to submit or close."
+        : 'Yours is removed, on all your devices at the next sync. The app cannot undo this.',
+      confirmLabel: 'Keep this one',
+      cancelLabel: 'Not yet',
+    });
+    if (!ok || busy) return;
     busy = true;
     // Opened within the tap, as Safari requires, and pointed at the submission after.
     const tab = keepMine ? window.open('', '_blank') : null;
+    if (tab) tab.opener = null;
     try {
       let kind;
       try {
@@ -153,127 +172,165 @@
   }
 </script>
 
-{#snippet lines(rows: Span[][])}
+{#snippet version(rows: SideLine[], all: boolean)}
   {#each rows as row, i (i)}
-    <p class="l">
-      {#each row as span, k (k)}{#if span.changed}<mark>{span.text}</mark
-          >{:else}{span.text}{/if}{/each}
-    </p>
+    {#if row.state === 'missing'}
+      <p class="l missing">Not in this version: {row.spans[0].text}</p>
+    {:else if row.state === 'changed' || all}
+      <p class="l">
+        {#each row.spans as span, k (k)}{#if span.changed}<mark>{span.text}</mark
+            >{:else}{span.text}{/if}{/each}
+      </p>
+    {/if}
   {/each}
 {/snippet}
 
-<ScreenHeader
-  title="Conflicts"
-  meta={total > 0 ? 'Nothing was lost. Pick the version to keep.' : undefined}
-  back={{ href: routeHash({ name: 'more', page: null }) }}
-/>
+{#snippet alike(id: string, n: number, differs: boolean)}
+  {#if !differs}
+    <p class="group-foot">
+      Both show the same here. They differ only in details the app does not show.
+    </p>
+  {:else if n > 0}
+    <div class="fold">
+      <Button variant="link" aria-expanded={unfolded.includes(id)} onclick={() => unfold(id)}
+        >{unfolded.includes(id)
+          ? 'Show only what differs'
+          : `Show ${n} more ${n === 1 ? 'line' : 'lines'}, the same in both`}</Button
+      >
+    </div>
+  {/if}
+{/snippet}
+
+<NavBar title="Conflicts" back={{ onclick: () => app.back({ name: 'more', page: null }) }} />
 
 {#if loaded && total === 0}
   <EmptyState
     title="No conflicts"
-    line="Your devices agree. Nothing is waiting."
-    action={{ label: 'Back to More', href: routeHash({ name: 'more', page: null }) }}
+    line="Your devices agree, so there is nothing to settle."
+    action={{ label: 'Back to More', onclick: () => app.back({ name: 'more', page: null }) }}
   />
+{:else if total > 0}
+  <p class="intro">
+    Nothing was lost. Two devices changed the same thing before they synced, so choose which version
+    to keep. What differs is <mark>marked</mark>.
+  </p>
 {/if}
 
 {#each conflicts as conflict (conflict.id)}
-  <section class="conflict" aria-labelledby="c-{conflict.id}">
-    <h2 id="c-{conflict.id}">{conflict.title}</h2>
+  {@const differs =
+    conflict.sides[0].deleted !== conflict.sides[1].deleted ||
+    conflict.diff.some((row) => !row.same)}
+  <section aria-labelledby="c-{conflict.id}">
+    <h2 class="sec" id="c-{conflict.id}">{conflict.title}</h2>
     <p class="line">{conflict.line}</p>
-    {#each conflict.sides as side (side.choice)}
-      <div class="side card">
-        <p class="who">
-          <span class="caps">{side.device}</span>
-          {#if side.when}<span class="meta">{whenLabel(side.when)}</span>{/if}
-        </p>
-        {@render lines(side.lines)}
+    {#each conflict.sides as side, i (side.choice)}
+      <article class="card side">
+        <header>
+          <h3>{side.device}</h3>
+          {#if side.when}<p class="meta">Changed {whenLabel(side.when)}</p>{/if}
+        </header>
+        {@render version(side.lines, !differs || unfolded.includes(conflict.id))}
         <Button
           full
           disabled={busy}
-          aria-label="Keep the version from {side.device}"
-          onclick={() => resolve(conflict.id, side)}>Keep this one</Button
+          aria-label="{side.deleted
+            ? 'Keep it deleted, as on'
+            : 'Keep this one, from'} {side.device}"
+          onclick={() => resolve(conflict.id, side, conflict.sides[1 - i])}
+          >{side.deleted ? 'Keep it deleted' : 'Keep this one'}</Button
         >
-      </div>
+      </article>
     {/each}
+    {@render alike(conflict.id, conflict.alike, differs)}
   </section>
 {/each}
 
 {#each libraryConflicts as { view, conflict } (view.id)}
-  <section class="conflict" aria-labelledby="c-{view.id}">
-    <h2 id="c-{view.id}">{view.title}</h2>
+  {@const differs = view.sides[0].lines.some((line) => line.state !== 'same')}
+  <section aria-labelledby="c-{view.id}">
+    <h2 class="sec" id="c-{view.id}">{view.title}</h2>
     <p class="line">{view.line}</p>
     {#each view.sides as side (side.label)}
-      <div class="side card">
-        <p class="who"><span class="caps">{side.label}</span></p>
-        {@render lines(side.lines)}
-        {#if side.keepMine}
-          <p class="meta note">Opens a proposal for the app's library on GitHub.</p>
-        {/if}
+      <article class="card side">
+        <header><h3>{side.label}</h3></header>
+        {@render version(side.lines, !differs || unfolded.includes(view.id))}
         <Button
           full
           disabled={busy}
-          aria-label={side.keepMine ? 'Keep your version' : "Keep the app's version"}
+          aria-label="Keep this one, {side.keepMine ? 'yours' : 'the one in the app'}"
           onclick={() => resolveLibrary(conflict, side.keepMine)}>Keep this one</Button
         >
-      </div>
+      </article>
     {/each}
+    {@render alike(view.id, view.alike, differs)}
   </section>
 {/each}
 
 <style>
-  .conflict {
-    margin-bottom: var(--space-6);
-  }
-
-  h2 {
-    margin: var(--space-4) var(--gutter) var(--space-2);
-    font: var(--fw-display) 1.125rem / var(--lh-snug) var(--font-display);
-    letter-spacing: var(--ls-caps);
-    text-transform: uppercase;
-  }
-
+  .intro,
   .line {
-    margin: 0 var(--gutter) var(--space-3);
+    margin: 0 var(--gutter-text) var(--space-3);
     color: var(--ink-2);
-    font-size: var(--fs-lead);
+  }
+  .intro {
+    margin-top: var(--space-2);
+  }
+  .line {
+    font-size: var(--fs-meta);
+    line-height: var(--lh-snug);
+  }
+  .sec {
+    margin-bottom: var(--space-1);
+  }
+  section + section {
+    margin-top: var(--space-10);
   }
 
   .side {
-    margin: 0 12px var(--space-2);
-    padding: var(--space-3) var(--space-4) var(--space-4);
+    display: grid;
+    gap: var(--space-2);
+  }
+  .side + .side {
+    margin-top: var(--space-3);
   }
 
-  .who {
+  header {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     justify-content: space-between;
-    gap: var(--space-3);
-    margin-bottom: var(--space-2);
-  }
-
-  .who .caps {
-    color: var(--ink-2);
+    column-gap: var(--space-3);
+    margin-bottom: var(--space-1);
   }
 
   .l {
-    margin-bottom: var(--space-1);
-    font-size: var(--fs-lead);
     overflow-wrap: anywhere;
+    white-space: pre-line;
+  }
+  .missing {
+    color: var(--ink-2);
+    font-style: italic;
   }
 
-  /* What differs: a wash and a 2px rule, so it never rests on colour alone. */
+  /* What differs: a wash and a rule under it, so it never rests on colour alone. */
   mark {
-    padding: 0 2px;
+    padding: 0 3px;
+    border-radius: 3px 3px 0 0;
     border-bottom: 2px solid var(--accent);
     background: var(--accent-wash);
-    color: inherit;
+    color: var(--ink);
+    font-weight: var(--fw-strong);
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
   }
 
-  .note {
+  .side :global(.button) {
     margin-top: var(--space-2);
   }
 
-  .side :global(button) {
-    margin-top: var(--space-3);
+  .fold {
+    display: grid;
+    justify-items: center;
+    margin-top: var(--space-1);
   }
 </style>

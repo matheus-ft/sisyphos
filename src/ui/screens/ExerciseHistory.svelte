@@ -1,184 +1,232 @@
 <script lang="ts">
-  import type { Exercise } from '../../model';
+  import { untrack } from 'svelte';
+  import type { Exercise, Id } from '../../model';
+  import { e1rmSeries, e1rmSets } from '../../metrics/e1rm';
   import { app } from '../app.svelte';
-  import { bodyweightAtFrom } from '../athloi';
-  import { dayOfMonth, shortDate } from '../format';
-  import { e1rmText, exerciseHistory, plural } from '../history-view';
-  import Icon from '../kit/Icon.svelte';
+  import { bodyweightAtFrom, dateInYear, recordRows } from '../athloi';
+  import { dayOfMonth, longDate, weekday } from '../format';
+  import { e1rmText, exerciseHistory, newestVisits, plural } from '../history-view';
+  import { nearEnd } from '../history/nearend';
+  import { place, VISITS_STEP } from '../history/place.svelte';
   import EmptyState from '../kit/EmptyState.svelte';
+  import Icon from '../kit/Icon.svelte';
   import Laurel from '../kit/Laurel.svelte';
-  import ScreenHeader from '../kit/ScreenHeader.svelte';
-  import { routeHash } from '../route';
+  import NavBar from '../kit/NavBar.svelte';
+  import HillCard from '../progress/HillCard.svelte';
 
   /**
-   * One exercise's history (#/exercise/<id>): its best e1RM and records, then
-   * every session that did it, newest first, so last time's numbers are a
-   * glance away.
+   * One exercise's history (#/exercise/<id>): its best estimated max on the hill
+   * it was climbed on, its records, then every session that did it, newest
+   * first, so last time's numbers are a glance away.
    */
   interface Props {
     exercise: Exercise;
   }
   let { exercise }: Props = $props();
 
-  const view = $derived(
-    exerciseHistory(exercise, app.current, app.records, bodyweightAtFrom(app.bodyweights)),
+  /** The heaviest records say it; the rest are in Labours. */
+  const RECORDS_SHOWN = 3;
+
+  const today = $derived(app.today);
+  const sessions = $derived(new Map(app.current.map((s) => [s.id, s])));
+  const bodyweightAt = $derived(bodyweightAtFrom(app.bodyweights));
+  const view = $derived(exerciseHistory(exercise, app.current, bodyweightAt));
+  const points = $derived(e1rmSeries(app.current, exercise, { bodyweightAt }));
+  const sets = $derived(e1rmSets(app.current, exercise, { bodyweightAt }));
+  const records = $derived(
+    recordRows(app.records, exercise.id, today, { added: exercise.load_type === 'bw_plus' }).filter(
+      (r) => r.weight !== null,
+    ),
   );
-  const monthCaps = (date: string) =>
-    shortDate(date)
-      .replace(/^\d+\s*/, '')
-      .toUpperCase();
+
+  // Another exercise starts from its newest; the same one, come back to, is as long as it was left.
+  untrack(() => {
+    if (place.visits.exerciseId !== exercise.id) {
+      place.visits = { exerciseId: exercise.id, count: VISITS_STEP };
+    }
+  });
+  const months = $derived(newestVisits(view.months, place.visits.count));
+
+  function open(id: Id | null): void {
+    const session = id && sessions.get(id);
+    if (session) app.openSession(session);
+  }
 </script>
 
-<ScreenHeader title={exercise.name} back={{ onclick: () => app.back({ name: 'history' }) }} />
+<NavBar title={exercise.name} back={{ onclick: () => app.back({ name: 'history' }) }} />
 
-{#if view.sessions === 0}
-  <EmptyState title="Not logged yet" line="Its sets appear here once a session holds them." />
+{#if view.sessions === 0 && records.length === 0}
+  <EmptyState title="Not logged yet" line="Its sets appear here once a session has them." />
 {:else}
-  <section class="card summary" aria-label="Best">
-    <div class="best">
-      <span class="caps lab">Best</span>
-      {#if view.bestE1rm}
-        <span class="figure-num big">{e1rmText(view.bestE1rm.kg)}<span class="unit">kg</span></span>
-        <span class="meta">e1RM, set {shortDate(view.bestE1rm.date)}</span>
-      {:else if view.longest}
-        <span class="figure-num big">{view.longest.text}</span>
-        <span class="meta">longest hold, {shortDate(view.longest.date)}</span>
-      {:else}
-        <span class="meta none">No set to estimate a max from yet</span>
-      {/if}
-    </div>
-    {#if view.records > 0}
-      <a
-        class="records"
-        href={routeHash({ name: 'progress', view: 'labours', exercise: exercise.id })}
-      >
-        <Laurel size={20} />
-        <span>{plural(view.records, 'record', 'records')}</span>
-        <Icon name="chev" size="sm" />
-      </a>
-    {/if}
-  </section>
+  {#if view.bestE1rm}
+    <HillCard
+      {exercise}
+      {points}
+      {sets}
+      {sessions}
+      {today}
+      value={e1rmText(view.bestE1rm.kg)}
+      what="kg, best estimated max"
+      line={dateInYear(view.bestE1rm.date, today)}
+    />
+  {:else if view.longest}
+    <section class="glaze card longest" aria-label="Longest hold">
+      <span class="figure-num">{view.longest.text}</span>
+      <span class="meta">longest hold<br />{dateInYear(view.longest.date, today)}</span>
+    </section>
+  {/if}
 
-  {#each view.months as month (month.key)}
+  {#if !view.bestE1rm && !view.longest}
+    <p class="meta none">No set to estimate a max from.</p>
+  {/if}
+
+  {#if records.length > 0}
+    <h2 class="sec">Records</h2>
+    <ul class="group">
+      {#each records.slice(0, RECORDS_SHOWN) as row (row.reps)}
+        {#snippet inner()}
+          <span class="grow">
+            <span class="t">{plural(row.reps, 'rep', 'reps')}</span>
+            <span class="s">{row.date}{row.source ? `, ${row.source}` : ''}</span>
+          </span>
+          {#if row.recent}<Laurel size={18} label="Set in the last 30 days" />{/if}
+          <span class="tabular fig">{row.weight} <small>kg</small></span>
+        {/snippet}
+        {#if row.sessionId}
+          <li class="row-link">
+            <button onclick={() => open(row.sessionId)}
+              >{@render inner()}<span class="chev"><Icon name="chev" size={14} /></span></button
+            >
+          </li>
+        {:else}
+          <li>{@render inner()}</li>
+        {/if}
+      {/each}
+      <li class="row-link">
+        <button
+          onclick={() => app.go({ name: 'progress', view: 'labours', exercise: exercise.id })}
+        >
+          <span class="grow act"
+            >{records.length > RECORDS_SHOWN
+              ? `All ${records.length} records`
+              : 'Show in Labours'}</span
+          >
+        </button>
+      </li>
+    </ul>
+  {/if}
+
+  {#each months as month (month.key)}
     <h2 class="sec">
-      <span class="caps">{month.label}</span>
-      <span class="meta">{plural(month.visits.length, 'session', 'sessions')}</span>
+      {month.label} <span class="meta">{plural(month.total, 'session', 'sessions')}</span>
     </h2>
     <ul class="group">
       {#each month.visits as visit (visit.session.id)}
         <li class="row-link">
-          <button onclick={() => app.openSession(visit.session)}>
-            <span class="day">
-              <span class="num">{dayOfMonth(visit.session.date)}</span>
-              <span class="wd caps">{monthCaps(visit.session.date)}</span>
+          <button class="visit" onclick={() => app.openSession(visit.session)}>
+            <span class="visually-hidden">{longDate(visit.session.date)}, </span>
+            <span class="day" aria-hidden="true">
+              <span class="wd">{weekday(visit.session.date).slice(0, 3)}</span>
+              <span class="num figure-num">{dayOfMonth(visit.session.date)}</span>
             </span>
-            <span class="grow">
-              <span class="t sets">
-                {#each visit.sets as set, i (i)}<span>{set}</span>{/each}
-              </span>
-              {#if visit.best && visit.sets.length > 1}<span class="s">best {visit.best.text}</span
-                >{/if}
+            <span class="grow sets">
+              {#each visit.sets as set, i (i)}
+                {@const best = set.best && visit.sets.length > 1}
+                <span class="tabular" class:lesser={!set.best}
+                  >{#if best}<span class="visually-hidden">best set,</span>
+                  {/if}{set.text}</span
+                >
+              {/each}
             </span>
             {#if visit.best?.e1rm != null}
-              <span class="r">
-                <span class="meta">e1RM</span>
-                <span class="e1rm">{e1rmText(visit.best.e1rm)}</span>
-              </span>
+              <span class="max"
+                ><span class="tabular">{e1rmText(visit.best.e1rm)}</span><small>est. max</small
+                ></span
+              >
             {/if}
+            <span class="chev"><Icon name="chev" size={14} /></span>
           </button>
         </li>
       {/each}
     </ul>
   {/each}
+  {#if view.sessions > place.visits.count}
+    {#key place.visits.count}
+      <div use:nearEnd={() => (place.visits.count += VISITS_STEP)}></div>
+    {/key}
+  {/if}
 {/if}
 
 <style>
-  .summary {
+  .none {
+    margin: var(--space-3) var(--gutter-text) 0;
+  }
+  .longest {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: var(--space-3);
-    margin: var(--space-3) 12px 0;
-    padding: var(--space-4);
+    padding: 18px;
+  }
+  .longest .figure-num {
+    font-size: 46px;
+    font-weight: var(--fw-display);
+    color: var(--figure-num);
   }
 
-  .best {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+  .fig {
+    font-size: var(--fs-row);
+    white-space: nowrap;
   }
-
-  .lab {
-    font-size: var(--fs-label);
+  small {
+    font: var(--fw-text) var(--fs-caption) / 1.2 var(--font-text);
     color: var(--ink-2);
   }
 
-  .big {
-    font-size: var(--fs-stat);
-    line-height: 1;
+  .group > li > .visit {
+    align-items: flex-start;
+    padding-block: 12px;
   }
-
-  .unit {
-    margin-left: 0.25em;
-    font: italic var(--fs-meta) var(--font-text);
-    color: var(--muted);
+  .group > li:has(.visit)::before {
+    left: 70px;
   }
-
-  .records {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-height: var(--tap);
-    padding-left: var(--space-3);
-    color: var(--accent);
-    text-decoration: none;
-  }
-
-  .records:hover span {
-    text-decoration: underline;
-  }
-
   .day {
-    display: flex;
+    display: grid;
     flex: none;
-    flex-direction: column;
-    align-items: center;
-    width: 44px;
+    justify-items: center;
+    gap: 3px;
+    width: 42px;
   }
-
-  .num {
-    font: var(--fw-num) 1.5rem / 1 var(--font-num);
-  }
-
   .wd {
-    margin-top: 3px;
-    font-size: 0.65625rem;
-    color: var(--muted);
+    font-size: var(--fs-foot);
+    line-height: 1.2;
+    color: var(--ink-2);
   }
-
-  /* Each set stays whole when the line wraps. */
+  .num {
+    font-size: 24px;
+  }
   .sets {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--space-3);
-    font-weight: var(--fw-num);
+    display: grid;
+    gap: 3px;
+    font-size: 17px;
     line-height: var(--lh-snug);
   }
-
-  .sets span {
-    white-space: nowrap;
+  /* The best set is the one that stands out: the others step back. */
+  .sets .lesser {
+    font-weight: var(--fw-text);
+    color: var(--ink-2);
+  }
+  .max {
+    display: grid;
+    justify-items: end;
+    font-size: 17px;
+    line-height: var(--lh-snug);
+  }
+  .max .tabular {
+    font-weight: var(--fw-text);
   }
 
-  .r {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 2px;
-    color: var(--muted);
-  }
-
-  .e1rm {
-    font: var(--fw-num) var(--fs-row) / 1 var(--font-num);
-    color: var(--ink);
+  .chev {
+    display: grid;
+    align-self: center;
   }
 </style>

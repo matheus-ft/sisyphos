@@ -1,10 +1,10 @@
 import type { Exercise, Id, IsoDate, Session } from '../model';
+import { STANDING } from './art/figures';
 import { finishStats, type FinishStats, type TopSet } from './finish';
 import { longDate, programLabel } from './format';
 import {
+  BOULDER_RADIUS,
   RIDGE_PATH,
-  STANDING_HEAD,
-  STANDING_PATH,
   STONE_INCISIONS,
   STONE_PATH,
   gloryStrokes,
@@ -14,8 +14,8 @@ import {
 /**
  * The finish, as the screen and the share card both say it. `summarise` is the
  * one place that decides what the session reports; `cardMetrics` and
- * `renderShareCard` put it on a 1080 x 1350 canvas, in the colours the page
- * wears, so the card matches the phone's mode (clay by day, glaze by night).
+ * `renderShareCard` put it on a 1080 x 1350 canvas in the app's look, as a vase
+ * or a fresco, and always the same one, whatever mode the phone is in.
  */
 
 // --- what the session reports ------------------------------------------------------
@@ -31,8 +31,8 @@ export interface TopRow {
 }
 
 export interface Stat {
-  /** What the figure is under, said to agree with it: "1 SET", "2 RECORDS". */
-  label: 'MIN' | 'SET' | 'SETS' | 'KG' | 'RECORD' | 'RECORDS';
+  /** What the figure counts, said to agree with it: "1 set", "2 records". */
+  label: 'min' | 'set' | 'sets' | 'kg' | 'record' | 'records';
   value: string;
   /** The record column carries the laurel. */
   laurel: boolean;
@@ -70,18 +70,18 @@ export function summarise(
   });
   const columns: Stat[] = [];
   if (stats.durationMin !== null)
-    columns.push({ label: 'MIN', value: String(stats.durationMin), laurel: false });
+    columns.push({ label: 'min', value: String(stats.durationMin), laurel: false });
   columns.push({
-    label: stats.sets === 1 ? 'SET' : 'SETS',
+    label: stats.sets === 1 ? 'set' : 'sets',
     value: String(stats.sets),
     laurel: false,
   });
   // A session of pins and holds moves no kilograms, and a zero would be a claim.
   if (stats.tonnageKg > 0)
-    columns.push({ label: 'KG', value: groupThousands(stats.tonnageKg), laurel: false });
+    columns.push({ label: 'kg', value: groupThousands(stats.tonnageKg), laurel: false });
   if (stats.records > 0)
     columns.push({
-      label: stats.records === 1 ? 'RECORD' : 'RECORDS',
+      label: stats.records === 1 ? 'record' : 'records',
       value: String(stats.records),
       laurel: true,
     });
@@ -96,7 +96,7 @@ export function summarise(
   };
 }
 
-/** The name a template saved from this session starts with: its programme, else the day. */
+/** The name a template saved from this session starts with: its program, else the day. */
 export function defaultTemplateName(session: Session): string {
   const { name } = session.label;
   return name?.trim() || programLabel(session.label) || longDate(session.date);
@@ -111,7 +111,7 @@ export const CARD_TOP_SETS = 4;
 export interface CardContent {
   /** "SUNDAY 4 OCTOBER 2026" */
   date: string;
-  /** "Rebuild · week 3 · day 1", or null. */
+  /** "Rebuild, week 3, day 1", or null. */
   label: string | null;
   title: [string, string];
   stats: Stat[];
@@ -164,7 +164,7 @@ const SCENE_W = 920;
 const SCENE_SCALE = 4.4;
 /** Where the ridge tops out; the hill is mirrored about it so the summit sits mid-card. */
 const SUMMIT_X = 186;
-const ROW_H = 68;
+const ROW_H = 66;
 
 export interface CardMetrics {
   bandTop: number;
@@ -184,7 +184,7 @@ export interface CardMetrics {
 
 /** Cap heights as a share of the em, for placing baselines. */
 const CINZEL_CAP = 0.7;
-const GARAMOND_FIG = 0.66;
+const FIGURE_CAP = 0.7;
 
 /** The space between the top band and the date: the least a body stands off either band. */
 const BODY_GAP = 44;
@@ -216,13 +216,14 @@ export function cardMetrics(hasLabel: boolean, rows: number = CARD_TOP_SETS): Ca
 function bodyMetrics(top: number, hasLabel: boolean) {
   const dateBase = top + Math.round(40 * CINZEL_CAP);
   const labelBase = hasLabel ? dateBase + 10 + 36 : null;
-  const sceneTop = (labelBase ?? dateBase) + 26;
+  // The man on the summit stands 37 px over the top of his scene: clear of the line above him.
+  const sceneTop = (labelBase ?? dateBase) + 52;
   const sceneBottom = sceneTop + Math.round(72 * SCENE_SCALE);
-  const title1 = sceneBottom + 40 + Math.round(58 * CINZEL_CAP);
+  const title1 = sceneBottom + 32 + Math.round(58 * CINZEL_CAP);
   const title2 = title1 + 70;
-  const statFigureBase = title2 + 52 + Math.round(104 * GARAMOND_FIG);
+  const statFigureBase = title2 + 46 + Math.round(96 * FIGURE_CAP);
   const statLabelBase = statFigureBase + 14 + Math.round(26 * CINZEL_CAP);
-  const rowsTop = statLabelBase + 46;
+  const rowsTop = statLabelBase + 42;
   return {
     dateBase,
     labelBase,
@@ -240,50 +241,38 @@ export function rowsFit(hasLabel: boolean, rows: number): boolean {
   return m.rowsTop + rows * m.rowHeight <= m.footBandTop - 20;
 }
 
-// --- the colours the page wears ----------------------------------------------------
+// --- the two looks -----------------------------------------------------------------
 
-export interface CardTheme {
+/** A panel's tokens (app.css) as plain colours: a canvas knows no tokens. */
+interface Palette {
   ground: string;
-  sheen: string;
   ink: string;
   ink2: string;
-  muted: string;
   line: string;
   figure: string;
   accent: string;
   laurelFill: string;
 }
 
-const THEME_TOKENS: Record<keyof CardTheme, string> = {
-  ground: '--ground',
-  sheen: '--sheen',
-  ink: '--ink',
-  ink2: '--ink-2',
-  muted: '--muted',
-  line: '--line',
-  figure: '--figure',
-  accent: '--accent',
-  laurelFill: '--laurel-fill',
+const VASE: Palette = {
+  ground: '#120c09',
+  ink: '#f7ebdf',
+  ink2: '#b8a799',
+  line: 'rgb(247 235 223 / 0.16)',
+  figure: '#e6ad7c',
+  accent: '#f08a54',
+  laurelFill: '#d9c35a',
 };
 
-/** The tokens as the page resolves them now, so the card follows light and dark. */
-export function readTheme(get: (token: string) => string): CardTheme {
-  const out = {} as CardTheme;
-  for (const [key, token] of Object.entries(THEME_TOKENS) as [keyof CardTheme, string][])
-    out[key] = get(token).trim();
-  return out;
-}
-
-/** `colour` with its alpha replaced: canvas gradients blend towards transparent black otherwise. */
-export function withAlpha(colour: string, alpha: number): string | null {
-  const rgb = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/.exec(colour);
-  if (rgb) return `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, ${alpha})`;
-  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(colour);
-  if (!hex) return null;
-  const h = hex[1].length === 3 ? [...hex[1]].map((c) => c + c).join('') : hex[1];
-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
+const FRESCO: Palette = {
+  ground: '#f3e6cf',
+  ink: '#2a1a12',
+  ink2: '#654c3c',
+  line: 'rgb(74 44 20 / 0.2)',
+  figure: '#1f5a8a',
+  accent: '#a53a22',
+  laurelFill: '#a07f12',
+};
 
 // --- sharing -----------------------------------------------------------------------
 
@@ -405,7 +394,7 @@ function drawLaurel(
  */
 function drawScene(
   ctx: CanvasRenderingContext2D,
-  t: CardTheme,
+  colour: Palette,
   cx: number,
   y: number,
   k: number,
@@ -433,11 +422,11 @@ function drawScene(
       ctx.translate(SUMMIT_X * 2, 0);
       ctx.scale(-1, 1);
     }
-    ctx.fillStyle = t.figure;
+    ctx.fillStyle = colour.figure;
     ctx.fill(slope);
     ctx.save();
     ctx.clip(slope);
-    ctx.strokeStyle = t.ground;
+    ctx.strokeStyle = colour.ground;
     ctx.lineWidth = px;
     ctx.lineCap = 'round';
     for (const [down, dash] of strata) {
@@ -453,31 +442,53 @@ function drawScene(
 
   const pose = poseAt(1);
   ctx.translate(pose.x, pose.y);
-  ctx.strokeStyle = t.figure;
-  ctx.fillStyle = t.figure;
-  ctx.lineWidth = 2;
+  ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.stroke(new Path2D(STANDING_PATH));
-  ctx.beginPath();
-  ctx.arc(STANDING_HEAD.cx, STANDING_HEAD.cy, STANDING_HEAD.r, 0, Math.PI * 2);
-  ctx.fill();
-
+  // Each cut round in the ground's colour, so the stone stands off the hill and his hand off the stone.
+  const cut = (outline: Path2D, scale: number, width: number) => {
+    ctx.save();
+    ctx.scale(scale, scale);
+    ctx.strokeStyle = colour.ground;
+    ctx.lineWidth = width / scale;
+    ctx.stroke(outline);
+    ctx.fillStyle = colour.figure;
+    ctx.fill(outline, 'evenodd');
+    ctx.restore();
+  };
+  cut(new Path2D(STONE_PATH), BOULDER_RADIUS, px * 1.6);
   ctx.save();
-  ctx.rotate((pose.roll * Math.PI) / 180);
-  ctx.scale(7, 7);
-  ctx.fill(new Path2D(STONE_PATH));
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = 0.06;
-  ctx.stroke(new Path2D(STONE_PATH));
-  ctx.strokeStyle = t.ground;
-  ctx.lineWidth = px / 7;
+  ctx.scale(BOULDER_RADIUS, BOULDER_RADIUS);
+  ctx.strokeStyle = colour.ground;
+  ctx.lineWidth = px / BOULDER_RADIUS;
   for (const d of STONE_INCISIONS) ctx.stroke(new Path2D(d));
   ctx.restore();
+  cut(new Path2D(STANDING), BOULDER_RADIUS / 100, px * 1.6);
 
-  ctx.strokeStyle = t.accent;
+  ctx.strokeStyle = colour.accent;
   ctx.lineWidth = px * 0.9;
   for (const d of gloryStrokes()) ctx.stroke(new Path2D(d));
+  ctx.restore();
+}
+
+/** The part of the summit's painting a card shows: the hills, and him to the top of his head. */
+const PAINTED_FROM = 0.29;
+
+/** The painting in the drawn scene's place, its corners rounded as on the screen. */
+function drawPainting(
+  ctx: CanvasRenderingContext2D,
+  painting: HTMLImageElement,
+  cx: number,
+  y: number,
+  height: number,
+): void {
+  const from = painting.naturalHeight * PAINTED_FROM;
+  const cut = (painting.naturalWidth * height) / SCENE_W;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(cx - SCENE_W / 2, y, SCENE_W, height, 28);
+  ctx.clip();
+  const { naturalWidth: w } = painting;
+  ctx.drawImage(painting, 0, from, w, cut, cx - SCENE_W / 2, y, SCENE_W, height);
   ctx.restore();
 }
 
@@ -488,24 +499,22 @@ function fit(ctx: CanvasRenderingContext2D, text: string, width: number): string
   return `${s.trimEnd()}…`;
 }
 
-/** Waits for the faces the card is set in, so the canvas never draws in a fallback. */
+/** Waits for the inscription's face, so the canvas never draws it in a fallback. */
 async function loadFonts(): Promise<void> {
-  if (typeof document === 'undefined' || !document.fonts) return;
-  await Promise.all([
-    document.fonts.load('700 40px Cinzel'),
-    document.fonts.load('600 28px Cinzel'),
-    document.fonts.load('600 104px "EB Garamond"'),
-    document.fonts.load('500 42px "EB Garamond"'),
-    document.fonts.load('400 42px "EB Garamond"'),
-    document.fonts.load('italic 400 36px "EB Garamond"'),
-  ]);
+  await document.fonts?.load('700 40px Cinzel');
 }
 
-const DISPLAY = 'Cinzel, "Trajan Pro", Optima, Georgia, serif';
-const TEXT = '"EB Garamond", "Iowan Old Style", Palatino, Georgia, serif';
+/** As --font-display and --font-num in app.css. */
+const DISPLAY = 'Cinzel, "Trajan Pro", Georgia, serif';
+const TEXT = 'ui-serif, "New York", "Iowan Old Style", Palatino, Georgia, serif';
 
-/** Draws the card onto `canvas` (1080 x 1350). */
-export function drawShareCard(canvas: HTMLCanvasElement, content: CardContent, t: CardTheme): void {
+/** Draws the card onto `canvas` (1080 x 1350): a fresco round the painting given, else a vase. */
+export function drawShareCard(
+  canvas: HTMLCanvasElement,
+  content: CardContent,
+  painting: HTMLImageElement | null = null,
+): void {
+  const colour = painting ? FRESCO : VASE;
   canvas.width = CARD_W;
   canvas.height = CARD_H;
   const ctx = canvas.getContext('2d');
@@ -514,51 +523,39 @@ export function drawShareCard(canvas: HTMLCanvasElement, content: CardContent, t
   const innerW = CARD_W - PAD_X * 2;
   const centre = CARD_W / 2;
 
-  ctx.fillStyle = t.ground;
+  ctx.fillStyle = colour.ground;
   ctx.fillRect(0, 0, CARD_W, CARD_H);
-  const clear = withAlpha(t.sheen, 0);
-  if (clear) {
-    ctx.save();
-    ctx.translate(CARD_W * 0.18, 0);
-    ctx.scale(CARD_W * 1.2, CARD_H * 0.55);
-    const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-    glow.addColorStop(0, t.sheen);
-    glow.addColorStop(0.6, clear);
-    ctx.fillStyle = glow;
-    ctx.fillRect(-1, 0, 2, 1);
-    ctx.restore();
-  }
-
-  band(ctx, t.figure, PAD_X, m.bandTop, innerW);
+  band(ctx, colour.figure, PAD_X, m.bandTop, innerW);
 
   ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = t.ink;
+  ctx.fillStyle = colour.ink;
   ctx.font = `700 40px ${DISPLAY}`;
   spaced(ctx, content.date, centre, m.dateBase, 40 * 0.14, 'center');
   if (content.label && m.labelBase !== null) {
-    ctx.fillStyle = t.ink2;
-    ctx.font = `italic 400 36px ${TEXT}`;
+    ctx.fillStyle = colour.ink2;
+    ctx.font = `400 34px ${TEXT}`;
     ctx.textAlign = 'center';
     ctx.fillText(fit(ctx, content.label, innerW), centre, m.labelBase);
   }
 
-  drawScene(ctx, t, centre, m.sceneTop, m.sceneScale);
+  if (painting) drawPainting(ctx, painting, centre, m.sceneTop, 72 * m.sceneScale);
+  else drawScene(ctx, colour, centre, m.sceneTop, m.sceneScale);
 
-  ctx.fillStyle = t.ink;
+  ctx.fillStyle = colour.ink;
   ctx.font = `700 58px ${DISPLAY}`;
   content.title.forEach((line, i) =>
     spaced(ctx, line, centre, m.titleBase[i], 58 * 0.12, 'center'),
   );
 
   // Stats: the columns sit 64 apart as one group, centred.
-  const figureFont = `600 104px ${TEXT}`;
-  const labelFont = `600 26px ${DISPLAY}`;
+  const figureFont = `700 96px ${TEXT}`;
+  const labelFont = `700 26px ${DISPLAY}`;
   const columns = content.stats.map((s) => {
     ctx.font = figureFont;
     const fig = ctx.measureText(s.value).width;
     const lead = s.laurel ? 40 + 12 : 0;
     ctx.font = labelFont;
-    const label = [...s.label].reduce(
+    const label = [...s.label.toUpperCase()].reduce(
       (w, c) => w + ctx.measureText(c).width + 26 * 0.18,
       -26 * 0.18,
     );
@@ -570,14 +567,14 @@ export function drawShareCard(canvas: HTMLCanvasElement, content: CardContent, t
   for (const c of columns) {
     const mid = cx + c.width / 2;
     ctx.font = figureFont;
-    ctx.fillStyle = t.ink;
+    ctx.fillStyle = colour.ink;
     ctx.textAlign = 'left';
     const start = mid - (c.lead + c.fig) / 2;
     ctx.fillText(c.s.value, start + c.lead, m.statFigureBase);
-    if (c.s.laurel) drawLaurel(ctx, t.laurelFill, start, m.statFigureBase - 62, 40);
+    if (c.s.laurel) drawLaurel(ctx, colour.laurelFill, start, m.statFigureBase - 62, 40);
     ctx.font = labelFont;
-    ctx.fillStyle = t.muted;
-    spaced(ctx, c.s.label, mid, m.statLabelBase, 26 * 0.18, 'center');
+    ctx.fillStyle = colour.ink2;
+    spaced(ctx, c.s.label.toUpperCase(), mid, m.statLabelBase, 26 * 0.18, 'center');
     cx += c.width + gap;
   }
 
@@ -585,54 +582,57 @@ export function drawShareCard(canvas: HTMLCanvasElement, content: CardContent, t
   content.rows.forEach((row, i) => {
     const base = m.rowsTop + i * m.rowHeight + 44;
     const right = PAD_X + innerW;
-    ctx.font = `600 44px ${TEXT}`;
+    ctx.font = `600 40px ${TEXT}`;
     const rpeText = row.rpe ? ` @ ${row.rpe}` : '';
     const figW =
       ctx.measureText(row.figures).width + (rpeText ? ctx.measureText(rpeText).width : 0);
     const laurelW = row.record ? 40 + 12 : 0;
     ctx.textAlign = 'left';
     const figStart = right - figW;
-    ctx.fillStyle = t.ink;
+    ctx.fillStyle = colour.ink;
     ctx.fillText(row.figures, figStart, base);
     if (rpeText) {
-      ctx.fillStyle = t.accent;
+      ctx.fillStyle = colour.accent;
       ctx.fillText(rpeText, figStart + ctx.measureText(row.figures).width, base);
     }
-    if (row.record) drawLaurel(ctx, t.laurelFill, figStart - laurelW, base - 36, 40);
+    if (row.record) drawLaurel(ctx, colour.laurelFill, figStart - laurelW, base - 36, 40);
 
-    ctx.font = `500 42px ${TEXT}`;
+    ctx.font = `500 38px ${TEXT}`;
     const nameRoom = innerW - figW - laurelW - 72;
     const name = fit(ctx, row.name, nameRoom);
-    ctx.fillStyle = t.ink;
+    ctx.fillStyle = colour.ink;
     ctx.fillText(name, PAD_X, base);
     const dotsFrom = PAD_X + ctx.measureText(name).width + 18;
     const dotsTo = figStart - laurelW - 18;
     if (dotsTo > dotsFrom) {
-      ctx.fillStyle = t.muted;
+      ctx.fillStyle = colour.ink2;
       for (let dx = dotsFrom; dx < dotsTo; dx += 12) ctx.fillRect(dx, base - 4, 4, 4);
     }
     if (i < content.rows.length - 1) {
-      ctx.fillStyle = t.line;
+      ctx.fillStyle = colour.line;
       ctx.fillRect(PAD_X, m.rowsTop + (i + 1) * m.rowHeight - 6, innerW, 2);
     }
   });
 
-  band(ctx, t.figure, PAD_X, m.footBandTop, innerW);
-  ctx.fillStyle = t.ink2;
-  ctx.font = `600 28px ${DISPLAY}`;
+  band(ctx, colour.figure, PAD_X, m.footBandTop, innerW);
+  ctx.fillStyle = colour.ink2;
+  ctx.font = `700 28px ${DISPLAY}`;
   spaced(ctx, content.footer, centre, m.footerBase, 28 * 0.3, 'center');
 }
 
-/** The card as a PNG, drawn in the colours the page wears at this moment. */
-export async function renderShareCard(content: CardContent): Promise<Blob> {
-  await loadFonts();
-  const style = getComputedStyle(document.documentElement);
+/** The card as a PNG, with the look's painting of the summit, if it has one, by its address. */
+export async function renderShareCard(
+  content: CardContent,
+  painting: string | null = null,
+): Promise<Blob> {
+  let picture: HTMLImageElement | null = null;
+  if (painting) {
+    picture = new Image();
+    picture.src = painting;
+  }
+  await Promise.all([loadFonts(), picture?.decode()]);
   const canvas = document.createElement('canvas');
-  drawShareCard(
-    canvas,
-    content,
-    readTheme((token) => style.getPropertyValue(token)),
-  );
+  drawShareCard(canvas, content, picture);
   return new Promise((resolve, reject) =>
     canvas.toBlob(
       (blob) => (blob ? resolve(blob) : reject(new Error('The card did not draw'))),

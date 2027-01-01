@@ -7,13 +7,11 @@ import {
   cardRows,
   defaultTemplateName,
   groupThousands,
-  readTheme,
   rowsFit,
   shareFileName,
   shareImage,
   splitRpe,
   summarise,
-  withAlpha,
   type TopRow,
 } from '../src/ui/sharecard';
 import { byId, ids, library, sessionOn, withSets } from './ui-fixtures';
@@ -41,24 +39,24 @@ describe('summarise', () => {
   it('reports minutes, sets and tonnage, with a record column only when there is a record', () => {
     const s = lifted();
     const plain = summarise(s, library, new Set());
-    expect(plain.stats.map((x) => x.label)).toEqual(['MIN', 'SETS', 'KG']);
+    expect(plain.stats.map((x) => x.label)).toEqual(['min', 'sets', 'kg']);
     expect(plain.stats[0].value).toBe('52');
     expect(plain.stats[1].value).toBe('3');
     expect(plain.stats[2].value).toBe('1,888');
 
     const squatSet = s.exercises[0].performed[1].id;
     const withRecord = summarise(s, library, new Set([squatSet]));
-    expect(withRecord.stats.at(-1)).toEqual({ label: 'RECORD', value: '1', laurel: true });
+    expect(withRecord.stats.at(-1)).toEqual({ label: 'record', value: '1', laurel: true });
   });
 
   it('says each label in agreement with its figure', () => {
     const s = lifted();
     const squat2 = s.exercises[0].performed.map((x) => x.id);
     const two = summarise(s, library, new Set(squat2));
-    expect(two.stats.at(-1)?.label).toBe('RECORDS');
+    expect(two.stats.at(-1)?.label).toBe('records');
     const one = withSets(sessionOn(4, 'today'), squat, [{ amount: 100, reps: 5, rpe: 7 }]);
     expect(summarise(one, library, new Set()).stats.find((x) => x.value === '1')?.label).toBe(
-      'SET',
+      'set',
     );
   });
 
@@ -79,7 +77,7 @@ describe('summarise', () => {
 
   it('leaves out the minutes of a session with no clock time', () => {
     const s = { ...lifted(), time_precision: 'date_only' as const };
-    expect(summarise(s, library, new Set()).stats.map((x) => x.label)).toEqual(['SETS', 'KG']);
+    expect(summarise(s, library, new Set()).stats.map((x) => x.label)).toEqual(['sets', 'kg']);
   });
 });
 
@@ -95,10 +93,10 @@ describe('small helpers', () => {
     expect(splitRpe('2:00')).toEqual({ figures: '2:00', rpe: null });
   });
 
-  it('names a template from the label, else the programme, else the day', () => {
+  it('names a template from the label, else the program, else the day', () => {
     const s = lifted();
     expect(defaultTemplateName(s)).toBe('Rebuild');
-    expect(defaultTemplateName({ ...s, label: { ...s.label, name: null } })).toBe('week 3 · day 1');
+    expect(defaultTemplateName({ ...s, label: { ...s.label, name: null } })).toBe('week 3, day 1');
     expect(
       defaultTemplateName({
         ...s,
@@ -117,7 +115,7 @@ describe('the card', () => {
     const s = lifted();
     const c = cardContent(s, summarise(s, library, new Set()));
     expect(c.date).toBe('SUNDAY 4 OCTOBER 2026');
-    expect(c.label).toBe('Rebuild · week 3 · day 1');
+    expect(c.label).toBe('Rebuild, week 3, day 1');
     expect(c.title).toEqual(['THE BOULDER', 'IS AT THE TOP.']);
     expect(c.footer).toBe('SISYPHOS');
     expect(c.rows).toHaveLength(2);
@@ -157,22 +155,6 @@ describe('the card', () => {
     const below = one.footBandTop - (one.rowsTop + one.rowHeight);
     expect(Math.abs(above - below)).toBeLessThan(80);
     expect(cardMetrics(true, 0).statLabelBase).toBeLessThan(one.footBandTop);
-  });
-});
-
-describe('theme', () => {
-  it('reads the tokens it draws with', () => {
-    const t = readTheme((token) => ` ${token}-value `);
-    expect(t.ground).toBe('--ground-value');
-    expect(t.laurelFill).toBe('--laurel-fill-value');
-    expect(t.ink2).toBe('--ink-2-value');
-  });
-
-  it('keeps a colour and drops its alpha', () => {
-    expect(withAlpha('rgba(255, 240, 215, 0.38)', 0)).toBe('rgba(255, 240, 215, 0)');
-    expect(withAlpha('#e8c29c', 0.5)).toBe('rgba(232, 194, 156, 0.5)');
-    expect(withAlpha('#fff', 1)).toBe('rgba(255, 255, 255, 1)');
-    expect(withAlpha('hotpink', 0)).toBeNull();
   });
 });
 

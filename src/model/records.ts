@@ -286,8 +286,8 @@ export type MeetAttempts = [MeetSlot, MeetSlot, MeetSlot];
 /**
  * A powerlifting meet: judged, peaked for, lifted on commands, so a different
  * thing from anything lifted in training, kept apart from the record book and
- * from the reference max. A record of its own, one file, entered by hand after
- * the fact.
+ * from the reference max. A record of its own, one file, entered by hand: ahead,
+ * with every attempt empty, or once lifted.
  *
  * The best of a lift and the total are never stored: the heaviest good attempt,
  * and the sum of the three bests, are worked out wherever they are shown

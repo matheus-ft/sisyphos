@@ -58,3 +58,5 @@ export function cubicBezier(x1: number, y1: number, x2: number, y2: number): (t:
 export const easeRoll = cubicBezier(0.33, 0, 0.15, 1);
 /** `--ease-out`: sheets and panels arriving. */
 export const easeOut = cubicBezier(0.2, 0.8, 0.2, 1);
+/** `--ease-spring`: an iOS sheet arriving. */
+export const easeSpring = cubicBezier(0.32, 0.72, 0, 1);

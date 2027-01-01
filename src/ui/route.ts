@@ -5,6 +5,8 @@
  * own address, reloadable and shareable, from one index.html.
  */
 
+import type { Nav } from './transition';
+
 /** The four tabs, by their English names. */
 export type Tab = 'train' | 'history' | 'progress' | 'more';
 
@@ -35,6 +37,8 @@ export type Route =
   /** The finish screen of a session just finished. */
   | { name: 'finish'; id: string }
   | { name: 'template'; id: string }
+  /** A program's weeks, by the name its templates carry. */
+  | { name: 'program'; id: string }
   /** One exercise's history. */
   | { name: 'exercise'; id: string };
 
@@ -71,6 +75,7 @@ export function parseRoute(hash: string): Route {
       if (!second) return HOME;
       return third === 'finish' ? { name: 'finish', id: second } : { name: 'session', id: second };
     case 'template':
+    case 'program':
     case 'exercise':
       return second ? { name: head, id: second } : HOME;
     default:
@@ -96,6 +101,7 @@ export function routeHash(route: Route): string {
     case 'finish':
       return `#/session/${encodeURIComponent(route.id)}/finish`;
     case 'template':
+    case 'program':
     case 'exercise':
       return `#/${route.name}/${encodeURIComponent(route.id)}`;
   }
@@ -104,7 +110,7 @@ export function routeHash(route: Route): string {
 /**
  * The tab a route belongs to, which the tab bar marks as current. A session
  * and its finish belong to Train; a template is opened from Train or Agora,
- * and is shown under Train, where it starts sessions.
+ * and is shown under Train, where it starts sessions; so is its program.
  */
 export function tabOf(route: Route): Tab {
   switch (route.name) {
@@ -118,6 +124,43 @@ export function tabOf(route: Route): Tab {
     default:
       return 'train';
   }
+}
+
+/** The first screen of a tab. */
+export function rootOf(tab: Tab): Route {
+  switch (tab) {
+    case 'progress':
+      return { name: 'progress', view: 'body' };
+    case 'more':
+      return { name: 'more', page: null };
+    default:
+      return { name: tab };
+  }
+}
+
+/** Whether a route is a tab's own first screen, with nothing to go back to. */
+export function isRoot(route: Route): boolean {
+  switch (route.name) {
+    case 'train':
+    case 'history':
+    case 'progress':
+      return true;
+    case 'more':
+      return route.page === null;
+    default:
+      return false;
+  }
+}
+
+/**
+ * How going from one screen to the next moves (transition.ts). A session, and
+ * its finish, come up over the app and go down again; any other screen slides
+ * in from the one it was opened from.
+ */
+export function navOf(from: Route, to: Route, way: 'on' | 'back'): Nav {
+  const over = (r: Route) => r.name === 'session' || r.name === 'finish';
+  if (over(from) !== over(to)) return over(to) ? 'present' : 'dismiss';
+  return way === 'on' ? 'push' : 'pop';
 }
 
 /** Whether two routes name the same screen. */
