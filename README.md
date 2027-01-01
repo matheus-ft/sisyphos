@@ -90,6 +90,16 @@ node scripts/icons.mjs  # re-render the PNG icons from public/favicon.svg (the s
 python3 scripts/health-shortcut.py unsigned.shortcut  # on a Mac, then sign it: docs/HEALTH.md
 ```
 
+### Going back to an earlier version
+
+When a release turns out broken: on github.com, **Actions → Roll back → Run workflow**,
+with the tag or commit to publish (`.github/workflows/rollback.yml`). `before-v1` is the
+app before its redesign. The phone then offers the version as it does any other; if the
+app does not get far enough to offer it, close it fully and open it twice. Log files are
+untouched either way.
+
+`master` is published again by the next push to it, or by running the CI workflow by hand.
+
 ## Repository settings
 
 Set on github.com, not in the repo:

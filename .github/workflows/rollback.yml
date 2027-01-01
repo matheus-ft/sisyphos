@@ -1,0 +1,62 @@
+# Publishes an earlier version of the app again: Actions, Roll back, Run workflow,
+# which a phone can do. For a release that turns out broken on a training day. A
+# revert would wait for the checks twice, and would no longer apply cleanly once
+# fixes had landed on top of it.
+#
+# It changes what Pages serves, and nothing on master. So the next push to master
+# publishes master again, and so does running CI by hand, which is the way forward
+# again. To stay back, revert on master too.
+name: Roll back
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The tag or commit to publish
+        required: true
+        default: before-v1
+
+permissions:
+  contents: read
+
+jobs:
+  # Only the build: this version passed the rest on its way into master.
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.version }}
+          # All of the history, for the check below.
+          fetch-depth: 0
+      - name: Only what was on master
+        run: git merge-base --is-ancestor HEAD origin/master
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build for Pages
+        # As in ci.yml.
+        run: npm run build -- --base="/${GITHUB_REPOSITORY#*/}/"
+      - name: Package for Pages
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    # The queue ci.yml deploys in.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
