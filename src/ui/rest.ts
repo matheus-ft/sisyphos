@@ -70,7 +70,7 @@ export function adjustRest(targetS: number, deltaS: number): number {
 
 // --- surviving a reload -----------------------------------------------------------
 
-/** The rest in progress. It is not saved to the log, only to the tab's sessionStorage. */
+/** The rest in progress. It is kept on the phone (live.svelte.ts), never in the log. */
 export interface RestState {
   /** Epoch milliseconds. */
   startedAt: number;

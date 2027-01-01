@@ -37,6 +37,32 @@ test('a relaunch mid-session keeps the session open and the rest running', async
   await expect(readout).toBeVisible();
 });
 
+test('the rest of one session outlasts a look at another', async ({ page }) => {
+  await openSeeded(page);
+  await page.getByRole('button', { name: 'Start session' }).click();
+  const composer = page.getByRole('region', { name: 'Set 1 of 3' });
+  await composer.getByRole('button', { name: 'More load' }).click();
+  await composer.getByRole('button', { name: /^8(,|$)/ }).click();
+  const rest = page.getByRole('dialog', { name: 'Rest' });
+  await rest.getByRole('button', { name: /^Back to the session/ }).click();
+  const readout = page.getByRole('button', { name: /^Rest, .* of 3:00/ });
+  await expect(readout).toBeVisible();
+  const first = new URL(page.url()).hash;
+  await page.getByRole('button', { name: 'Minimise the session' }).click();
+
+  // A second one under way, which rests for nothing yet.
+  await page.getByRole('button', { name: 'New session or template' }).click();
+  await page.getByRole('menuitem', { name: /empty session/i }).click();
+  await page.getByRole('button', { name: 'Start another' }).click();
+  await expect(page).not.toHaveURL(new RegExp(`${first}$`));
+  await expect(page).toHaveURL(/#\/session\//);
+  await expect(readout).toBeHidden();
+
+  await page.evaluate((hash) => (location.hash = hash), first);
+  await expect(page).toHaveURL(new RegExp(`${first}$`));
+  await expect(readout).toBeVisible();
+});
+
 test('a relaunch opens on Train with its plan, never on an empty Train', async ({ page }) => {
   await openSeeded(page);
   // Each screen heading the relaunch puts up, with whether the plan came with it.

@@ -166,15 +166,16 @@ class Live {
 export const live = new Live();
 
 function keptRest(sessionId: Id): RestState | null {
-  try {
-    // One left by a session finished or deleted since is of no use to anyone.
-    for (const key of Object.keys(localStorage)) {
-      if (key.startsWith(REST_STORAGE_KEY) && key !== restKey(sessionId)) {
-        localStorage.removeItem(key);
-      }
-    }
-    const kept = parseRest(localStorage.getItem(restKey(sessionId)));
+  const fresh = (key: string): RestState | null => {
+    const kept = parseRest(localStorage.getItem(key));
     return kept && restFresh(kept, Date.now()) ? kept : null;
+  };
+  try {
+    // By age and not by session: another one may be under way too, its own rest still counting.
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(REST_STORAGE_KEY) && !fresh(key)) localStorage.removeItem(key);
+    }
+    return fresh(restKey(sessionId));
   } catch {
     return null;
   }
